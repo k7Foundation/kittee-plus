@@ -48,11 +48,11 @@ export default function App() {
             </p>
             <div className="cta-row">
               <M3eButton variant="filled" size="large" shape="round" href={GITHUB} target="_blank" rel="noopener">
-                <M3eIcon slot="start" variant="rounded" name="code" />
+                <M3eIcon slot="leading" variant="rounded" name="code" />
                 Код на GitHub
               </M3eButton>
               <M3eButton variant="tonal" size="large" shape="round" href={GITHUB + '/blob/main/CLIENT_GUIDE.md'} target="_blank" rel="noopener">
-                <M3eIcon slot="start" variant="rounded" name="menu_book" />
+                <M3eIcon slot="leading" variant="rounded" name="menu_book" />
                 Гайд для клиента
               </M3eButton>
             </div>
@@ -90,10 +90,10 @@ export default function App() {
                 <M3eList className="m3e-list">
                   {(stats?.leaders || []).map((u, i) => (
                     <M3eListItem key={u.id} className="m3e-row">
-                      <M3eAvatar slot="start" className="avatar">
+                      <M3eAvatar slot="leading" className="avatar">
                         {(u.login || 'K')[0].toUpperCase()}
                       </M3eAvatar>
-                      <div slot="headline" className="row-title">
+                      <div className="row-title">
                         {displayName(u)}
                         {u.is_admin && <M3eBadge size="small">ADMIN</M3eBadge>}
                         {u.kv && <M3eBadge size="small">KV</M3eBadge>}
@@ -101,7 +101,7 @@ export default function App() {
                       <div slot="supporting-text">
                         Посты: {u.posts} · Комменты: {u.comments} · Сообщения: {u.messages} · Входы: {u.logins}
                       </div>
-                      <div slot="trailing-supporting-text" className="rank">#{i + 1}</div>
+                      <div slot="trailing" className="rank">#{i + 1}</div>
                     </M3eListItem>
                   ))}
                   {!(stats?.leaders || []).length && <p className="muted">Пока нет данных об активности.</p>}
@@ -119,11 +119,11 @@ export default function App() {
               <M3eList className="m3e-list">
                 {(stats?.admins || []).map(a => (
                   <M3eListItem key={a.id} className="m3e-row">
-                    <M3eAvatar slot="start" className="avatar">{(a.name || a.login || 'A')[0].toUpperCase()}</M3eAvatar>
-                    <div slot="headline">{displayName(a)}</div>
+                    <M3eAvatar slot="leading" className="avatar">{(a.name || a.login || 'A')[0].toUpperCase()}</M3eAvatar>
+                    <div>{displayName(a)}</div>
                     <div slot="supporting-text">Администратор</div>
                     {a.email && (
-                      <M3eButton slot="end" variant="text" size="small" href={'mailto:' + a.email}>
+                      <M3eButton slot="trailing" variant="text" size="small" href={'mailto:' + a.email}>
                         {a.email}
                       </M3eButton>
                     )}
@@ -131,10 +131,10 @@ export default function App() {
                 ))}
                 <M3eDivider />
                 <M3eListItem className="m3e-row">
-                  <M3eAvatar slot="start" className="avatar">GH</M3eAvatar>
-                  <div slot="headline">Исходный код и issues</div>
+                  <M3eAvatar slot="leading" className="avatar">GH</M3eAvatar>
+                  <div>Исходный код и issues</div>
                   <div slot="supporting-text">GitHub</div>
-                  <M3eButton slot="end" variant="text" size="small" href={GITHUB} target="_blank" rel="noopener">
+                  <M3eButton slot="trailing" variant="text" size="small" href={GITHUB} target="_blank" rel="noopener">
                     Открыть
                   </M3eButton>
                 </M3eListItem>
