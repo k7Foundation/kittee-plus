@@ -17,6 +17,8 @@ import (
 // PublicConfig is the Kittee Plus configuration exposed via GET /config.
 type PublicConfig struct {
 	Service                    string `json:"service"`
+	APIVersion                 string `json:"api_version"`
+	APIBase                    string `json:"api_base"`
 	InstanceName               string `json:"instance_name"`
 	RegistrationEnabled        bool   `json:"registration_enabled"`
 	RequireEmailVerification   bool   `json:"require_email_verification"`
@@ -143,6 +145,25 @@ func loadPlist(path string, cfg *Config) error {
 
 const maxRequestBody = 1 << 20 // 1 MiB
 
+const apiVersion = "v1"
+
+// apiV1 — объявленный API V1: /api/v1/... — канонический префикс,
+// /api/... оставлен как совместимый алиас. В ответах всегда есть версия.
+func apiV1(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-KitteePlus-API-Version", apiVersion)
+		if r.URL.Path == "/api/v1" || strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			r2 := r.Clone(r.Context())
+			r2.URL.Path = "/api" + strings.TrimPrefix(r.URL.Path, "/api/v1")
+			if r.URL.RawPath != "" {
+				r2.URL.RawPath = "/api" + strings.TrimPrefix(r.URL.RawPath, "/api/v1")
+			}
+			r = r2
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // withAPIGuards limits request size and gives every handler a bounded context.
 func withAPIGuards(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -214,6 +235,8 @@ func main() {
 	writeConfig := func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, PublicConfig{
 			Service:                    "kitteeplus",
+			APIVersion:                 apiVersion,
+			APIBase:                    "/api/v1",
 			InstanceName:               cfg.InstanceName,
 			RegistrationEnabled:        cfg.RegistrationEnabled,
 			RequireEmailVerification:   cfg.RequireEmailVerification,
@@ -222,6 +245,15 @@ func main() {
 	}
 	mux.HandleFunc("/config", writeConfig)
 	mux.HandleFunc("/api/config", writeConfig)
+	mux.HandleFunc("/api", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"service":     "kitteeplus",
+			"api_version": apiVersion,
+			"base":        "/api/v1",
+			"legacy_base": "/api",
+			"status":      "ok",
+		})
+	})
 
 	mux.HandleFunc("/api/register", s.handleRegister)
 	mux.HandleFunc("/api/login", s.handleLogin)
@@ -272,7 +304,7 @@ func main() {
 	addr := ":" + port
 	httpServer := &http.Server{
 		Addr:              addr,
-		Handler:           withAPIGuards(mux),
+		Handler:           withAPIGuards(apiV1(mux)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

@@ -8,7 +8,7 @@ Backend для **Kittee Plus** — мобильного приложения (Ki
 | Файл | Назначение |
 |---|---|
 | `main.go` | загрузка `variba.plist`, инициализация пула БД, HTTP-роутинг и сервер |
-| `auth.go` | регистрация, вход, сессии, верификация email, `/api/me`, создание постов |
+| `auth.go` | регистрация, вход, сессии, верификация email, `/api/v1/me`, создание постов |
 | `feed.go` | лента, лайки, бейджи |
 | `community.go` | профили, подписки, комментарии, группы, чаты, друзья |
 | `upload.go` | загрузка картинок (аватар, баннер, посты) и превью |
@@ -60,38 +60,48 @@ curl http://127.0.0.1:8494/health
 curl http://127.0.0.1:8494/config
 ```
 
-## API
+## API V1
+
+**Объявлен Kittee Plus API V1.**
+
+- Канонический префикс: `/api/v1/...` (например `GET /api/v1/feed`, `POST /api/v1/posts`).
+- Старый префикс `/api/...` работает как совместимый алиас для V1.
+- Версия дублируется в каждом ответе заголовком `X-KitteePlus-API-Version: v1`,
+  а также в `/config` (`api_version`, `api_base`) и в `GET /api/v1`.
+- WebSocket: `GET /api/v1/ws?token=<session_token>` (алиас `/api/ws`).
+- MCP-сервер ходит в `/api/v1`.
 
 Публичные:
 
 - `GET /health` — проверка сервера и БД;
-- `GET /config`, `GET /api/config` — публичная конфигурация;
-- `POST /api/register`, `POST /api/login`, `POST /api/verify`, `POST /api/resend-verification`;
-- `GET|POST /api/doineedtoreverifyemail` — нужно ли аккаунту подтверждение почты:
+- `GET /api/v1` — информация о версии API;
+- `GET /config`, `GET /api/v1/config` — публичная конфигурация;
+- `POST /api/v1/register`, `POST /api/v1/login`, `POST /api/v1/verify`, `POST /api/v1/resend-verification`;
+- `GET|POST /api/v1/doineedtoreverifyemail` — нужно ли аккаунту подтверждение почты:
   `{"need_verify": true, "verification_requested_at": "..."}` или `{"need_verify": false}`.
   При `need_verify: true` письмо отправляется сразу же; в режиме без почты всегда `false`.
   Email передаётся в query (`?email=`) или JSON-теле (`{"email": "..."}`),
   либо подставляется из Bearer-сессии;
-- `GET /api/feed/public`.
+- `GET /api/v1/feed/public`.
 
 С авторизацией (`Authorization: Bearer <token>`):
 
-- `GET /api/me`, `POST /api/posts`;
-- `GET /api/feed`, `POST|DELETE /api/posts/{id}/like`;
-- `POST /api/upload`, `POST /api/avatar`, `POST /api/banner`;
-- `GET /api/users/{id}/profile`, `GET /api/users/{id}/posts`, `POST|DELETE /api/users/{id}/follow`;
-- `GET|POST /api/posts/{id}/comments`, `DELETE /api/comments/{id}`;
-- `GET|POST /api/groups`, `POST /api/groups/{id}/join`;
-- `GET /api/chats`, `POST /api/chats`, `POST /api/chats/request`, `POST /api/chats/group`, `GET /api/chats/{id}/messages`, `POST /api/chats/{id}/messages`;
-- `GET /api/friends`, `POST /api/friends`;
-- `GET /api/recommendations?limit=&offset=` — умные рекомендации постов (интересы, подписки, вовлечённость, свежесть, просмотры, разнообразие авторов); в ответе у постов есть `score` и `reasons`;
-- `GET /api/notifications?limit=&offset=` — уведомления и счётчик `unread`;
-- `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all`;
-- `GET /api/ws?token=<session_token>` — WebSocket-уведомления в реальном времени.
+- `GET /api/v1/me`, `POST /api/v1/posts`;
+- `GET /api/v1/feed`, `POST|DELETE /api/v1/posts/{id}/like`;
+- `POST /api/v1/upload`, `POST /api/v1/avatar`, `POST /api/v1/banner`;
+- `GET /api/v1/users/{id}/profile`, `GET /api/v1/users/{id}/posts`, `POST|DELETE /api/v1/users/{id}/follow`;
+- `GET|POST /api/v1/posts/{id}/comments`, `DELETE /api/v1/comments/{id}`;
+- `GET|POST /api/v1/groups`, `POST /api/v1/groups/{id}/join`;
+- `GET /api/v1/chats`, `POST /api/v1/chats`, `POST /api/v1/chats/request`, `POST /api/v1/chats/group`, `GET /api/v1/chats/{id}/messages`, `POST /api/v1/chats/{id}/messages`;
+- `GET /api/v1/friends`, `POST /api/v1/friends`;
+- `GET /api/v1/recommendations?limit=&offset=` — умные рекомендации постов (интересы, подписки, вовлечённость, свежесть, просмотры, разнообразие авторов); в ответе у постов есть `score` и `reasons`;
+- `GET /api/v1/notifications?limit=&offset=` — уведомления и счётчик `unread`;
+- `POST /api/v1/notifications/{id}/read`, `POST /api/v1/notifications/read-all`;
+- `GET /api/v1/ws?token=<session_token>` — WebSocket-уведомления в реальном времени.
 
 ## WebSocket-уведомления
 
-Подключение: `ws://<host>/api/ws?token=<session_token>` (или заголовок `Authorization: Bearer <token>`).
+Подключение: `ws://<host>/api/v1/ws?token=<session_token>` (алиас `/api/ws`) (или заголовок `Authorization: Bearer <token>`).
 При подключении приходят последние непрочитанные уведомления, затем новые события в реальном времени:
 
 ```json

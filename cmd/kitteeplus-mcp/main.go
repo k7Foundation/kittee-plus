@@ -241,11 +241,11 @@ func (c *apiClient) callTool(name string, args map[string]any) (string, bool) {
 	case "health":
 		res, err = c.request("GET", "/health", nil)
 	case "get_feed":
-		res, err = c.request("GET", "/api/feed"+queryParams("limit", limit(), "offset", offset()), nil)
+		res, err = c.request("GET", "/api/v1/feed"+queryParams("limit", limit(), "offset", offset()), nil)
 	case "get_recommendations":
-		res, err = c.request("GET", "/api/recommendations"+queryParams("limit", limit(), "offset", offset()), nil)
+		res, err = c.request("GET", "/api/v1/recommendations"+queryParams("limit", limit(), "offset", offset()), nil)
 	case "get_me":
-		res, err = c.request("GET", "/api/me", nil)
+		res, err = c.request("GET", "/api/v1/me", nil)
 	case "create_post":
 		body := map[string]any{"body": argString(args, "body"), "ai_generated": true}
 		if ids := argInt64Slice(args, "image_ids"); len(ids) > 0 {
@@ -254,59 +254,59 @@ func (c *apiClient) callTool(name string, args map[string]any) (string, bool) {
 		if gid, ok := argInt64(args, "group_id"); ok {
 			body["group_id"] = gid
 		}
-		res, err = c.request("POST", "/api/posts", body)
+		res, err = c.request("POST", "/api/v1/posts", body)
 	case "like_post":
-		res, err = c.request("POST", "/api/posts/"+idOr("post_id")+"/like", map[string]any{})
+		res, err = c.request("POST", "/api/v1/posts/"+idOr("post_id")+"/like", map[string]any{})
 	case "unlike_post":
-		res, err = c.request("DELETE", "/api/posts/"+idOr("post_id")+"/like", nil)
+		res, err = c.request("DELETE", "/api/v1/posts/"+idOr("post_id")+"/like", nil)
 	case "get_comments":
-		res, err = c.request("GET", "/api/posts/"+idOr("post_id")+"/comments", nil)
+		res, err = c.request("GET", "/api/v1/posts/"+idOr("post_id")+"/comments", nil)
 	case "add_comment":
-		res, err = c.request("POST", "/api/posts/"+idOr("post_id")+"/comments", map[string]any{"body": argString(args, "body")})
+		res, err = c.request("POST", "/api/v1/posts/"+idOr("post_id")+"/comments", map[string]any{"body": argString(args, "body")})
 	case "delete_comment":
-		res, err = c.request("DELETE", "/api/comments/"+idOr("comment_id"), nil)
+		res, err = c.request("DELETE", "/api/v1/comments/"+idOr("comment_id"), nil)
 	case "get_profile":
-		res, err = c.request("GET", "/api/users/"+idOr("user_id")+"/profile", nil)
+		res, err = c.request("GET", "/api/v1/users/"+idOr("user_id")+"/profile", nil)
 	case "get_user_posts":
-		res, err = c.request("GET", "/api/users/"+idOr("user_id")+"/posts", nil)
+		res, err = c.request("GET", "/api/v1/users/"+idOr("user_id")+"/posts", nil)
 	case "follow_user":
-		res, err = c.request("POST", "/api/users/"+idOr("user_id")+"/follow", map[string]any{})
+		res, err = c.request("POST", "/api/v1/users/"+idOr("user_id")+"/follow", map[string]any{})
 	case "unfollow_user":
-		res, err = c.request("DELETE", "/api/users/"+idOr("user_id")+"/follow", nil)
+		res, err = c.request("DELETE", "/api/v1/users/"+idOr("user_id")+"/follow", nil)
 	case "get_groups":
-		res, err = c.request("GET", "/api/groups", nil)
+		res, err = c.request("GET", "/api/v1/groups", nil)
 	case "create_group":
-		res, err = c.request("POST", "/api/groups", map[string]any{"name": argString(args, "name"), "description": argString(args, "description")})
+		res, err = c.request("POST", "/api/v1/groups", map[string]any{"name": argString(args, "name"), "description": argString(args, "description")})
 	case "join_group":
-		res, err = c.request("POST", "/api/groups/"+idOr("group_id")+"/join", map[string]any{})
+		res, err = c.request("POST", "/api/v1/groups/"+idOr("group_id")+"/join", map[string]any{})
 	case "get_chats":
-		res, err = c.request("GET", "/api/chats", nil)
+		res, err = c.request("GET", "/api/v1/chats", nil)
 	case "open_chat":
-		res, err = c.request("POST", "/api/chats", map[string]any{"user_id": mustInt(args, "user_id")})
+		res, err = c.request("POST", "/api/v1/chats", map[string]any{"user_id": mustInt(args, "user_id")})
 	case "create_chat_request":
-		res, err = c.request("POST", "/api/chats/request", map[string]any{"user_id": mustInt(args, "user_id")})
+		res, err = c.request("POST", "/api/v1/chats/request", map[string]any{"user_id": mustInt(args, "user_id")})
 	case "create_group_chat":
-		res, err = c.request("POST", "/api/chats/group", map[string]any{"name": argString(args, "name"), "member_ids": argInt64Slice(args, "member_ids")})
+		res, err = c.request("POST", "/api/v1/chats/group", map[string]any{"name": argString(args, "name"), "member_ids": argInt64Slice(args, "member_ids")})
 	case "get_messages":
-		res, err = c.request("GET", "/api/chats/"+idOr("chat_id")+"/messages", nil)
+		res, err = c.request("GET", "/api/v1/chats/"+idOr("chat_id")+"/messages", nil)
 	case "send_message":
-		res, err = c.request("POST", "/api/chats/"+idOr("chat_id")+"/messages", map[string]any{"body": argString(args, "body")})
+		res, err = c.request("POST", "/api/v1/chats/"+idOr("chat_id")+"/messages", map[string]any{"body": argString(args, "body")})
 	case "get_friends":
-		res, err = c.request("GET", "/api/friends", nil)
+		res, err = c.request("GET", "/api/v1/friends", nil)
 	case "send_friend_request":
-		res, err = c.request("POST", "/api/friends", map[string]any{"user_id": mustInt(args, "user_id"), "accept": false})
+		res, err = c.request("POST", "/api/v1/friends", map[string]any{"user_id": mustInt(args, "user_id"), "accept": false})
 	case "accept_friend_request":
-		res, err = c.request("POST", "/api/friends", map[string]any{"user_id": mustInt(args, "user_id"), "accept": true})
+		res, err = c.request("POST", "/api/v1/friends", map[string]any{"user_id": mustInt(args, "user_id"), "accept": true})
 	case "get_notifications":
-		res, err = c.request("GET", "/api/notifications"+queryParams("limit", limit(), "offset", offset()), nil)
+		res, err = c.request("GET", "/api/v1/notifications"+queryParams("limit", limit(), "offset", offset()), nil)
 	case "mark_notification_read":
-		res, err = c.request("POST", "/api/notifications/"+idOr("notification_id")+"/read", map[string]any{})
+		res, err = c.request("POST", "/api/v1/notifications/"+idOr("notification_id")+"/read", map[string]any{})
 	case "mark_all_notifications_read":
-		res, err = c.request("POST", "/api/notifications/read-all", map[string]any{})
+		res, err = c.request("POST", "/api/v1/notifications/read-all", map[string]any{})
 	case "do_i_need_to_verify_email":
-		res, err = c.request("POST", "/api/doineedtoreverifyemail", map[string]any{"email": argString(args, "email")})
+		res, err = c.request("POST", "/api/v1/doineedtoreverifyemail", map[string]any{"email": argString(args, "email")})
 	case "resend_verification":
-		res, err = c.request("POST", "/api/resend-verification", map[string]any{"email": argString(args, "email")})
+		res, err = c.request("POST", "/api/v1/resend-verification", map[string]any{"email": argString(args, "email")})
 	default:
 		return "unknown tool: " + name, true
 	}
