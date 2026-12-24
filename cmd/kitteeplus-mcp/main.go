@@ -109,6 +109,11 @@ func tools() []toolDef {
 		{"mark_all_notifications_read", "Отметить все уведомления прочитанными", schema(map[string]any{})},
 		{"do_i_need_to_verify_email", "Нужно ли подтверждение почты; если да — письмо отправляется повторно", schema(map[string]any{"email": pString("Email аккаунта (для авторизованного пользователя необязателен)")})},
 		{"resend_verification", "Повторно отправить письмо подтверждения", schema(map[string]any{"email": pString("Email аккаунта")}, "email")},
+		{"create_mcp_token", "Создать MCP-токен для текущего аккаунта (токен возвращается один раз)", schema(map[string]any{"name": pString("Название токена")})},
+		{"list_mcp_tokens", "Список MCP-токенов текущего аккаунта", schema(map[string]any{})},
+		{"create_mcp_bot", "Создать бота без email/пароля: только @username и токен", schema(map[string]any{"username": pString("@username бота (3-32 символа)"), "kind": pString("mcp или regular (по умолчанию mcp)"), "name": pString("Отображаемое имя")}, "username")},
+		{"list_mcp_bots", "Список созданных вами ботов", schema(map[string]any{})},
+		{"report_content", "Пожаловаться на пост, комментарий, пользователя или сообщение", schema(map[string]any{"target_type": pString("post, comment, user или message"), "target_id": pInt("ID цели"), "reason": pString("Краткая причина"), "details": pString("Подробности")}, "target_type", "target_id", "reason")},
 	}
 }
 
@@ -307,6 +312,20 @@ func (c *apiClient) callTool(name string, args map[string]any) (string, bool) {
 		res, err = c.request("POST", "/api/v1/doineedtoreverifyemail", map[string]any{"email": argString(args, "email")})
 	case "resend_verification":
 		res, err = c.request("POST", "/api/v1/resend-verification", map[string]any{"email": argString(args, "email")})
+	case "create_mcp_token":
+		res, err = c.request("POST", "/api/v1/mcp/tokens", map[string]any{"name": argString(args, "name")})
+	case "list_mcp_tokens":
+		res, err = c.request("GET", "/api/v1/mcp/tokens", nil)
+	case "create_mcp_bot":
+		res, err = c.request("POST", "/api/v1/mcp/bots", map[string]any{"username": argString(args, "username"), "kind": argString(args, "kind"), "name": argString(args, "name")})
+	case "list_mcp_bots":
+		res, err = c.request("GET", "/api/v1/mcp/bots", nil)
+	case "report_content":
+		body := map[string]any{"target_type": argString(args, "target_type"), "reason": argString(args, "reason"), "details": argString(args, "details")}
+		if id, ok := argInt64(args, "target_id"); ok {
+			body["target_id"] = id
+		}
+		res, err = c.request("POST", "/api/v1/reports", body)
 	default:
 		return "unknown tool: " + name, true
 	}

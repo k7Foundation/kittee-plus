@@ -295,6 +295,11 @@ func main() {
 
 	mux.HandleFunc("GET /api/recommendations", s.withAuth(s.handleRecommendations))
 
+	mux.HandleFunc("/api/mcp/tokens", s.withAuth(s.handleMCPTokens))
+	mux.HandleFunc("DELETE /api/mcp/tokens/{id}", s.withAuth(s.handleMCPTokenRevoke))
+	mux.HandleFunc("/api/mcp/bots", s.withAuth(s.handleMCPBots))
+	mux.HandleFunc("/api/reports", s.withAuth(s.handleReports))
+
 	mux.HandleFunc("GET /api/notifications", s.withAuth(s.handleNotifications))
 	mux.HandleFunc("POST /api/notifications/read-all", s.withAuth(s.handleNotificationRead))
 	mux.HandleFunc("POST /api/notifications/{id}/read", s.withAuth(s.handleNotificationRead))

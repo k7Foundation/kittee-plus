@@ -43,7 +43,7 @@ func (s *server) handleProfile(w http.ResponseWriter, r *http.Request) {
 	var p profileResponse
 	var admin, moder, verifica, maxed, account bool
 	err := s.pool.QueryRow(r.Context(), `
-		SELECT u.id, u.login, u.email, u.displayusername, u.avatar_url, u.banner_url, u.created_at,
+		SELECT u.id, u.login, COALESCE(u.email, ''), u.displayusername, u.avatar_url, u.banner_url, u.created_at,
 		       COALESCE(a.is_admin,false), COALESCE(a.is_moder,false), COALESCE(a.verifica,false),
 		       COALESCE(a.maxed_verifica,false), COALESCE(a.kittee_account,false),
 		       (SELECT count(*) FROM followers f WHERE f.followed_id = u.id),
@@ -350,11 +350,13 @@ func (s *server) handleChats(w http.ResponseWriter, r *http.Request) {
 				jsonErr(w, http.StatusBadRequest, "bad_request", "invalid user")
 				return
 			}
-			var friends bool
+			var friends, isBot bool
 			_ = s.pool.QueryRow(r.Context(), `
 				SELECT EXISTS (SELECT 1 FROM friendships WHERE status='accepted' AND
 				  ((user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1)))`, userID, req.UserID).Scan(&friends)
-			if !friends {
+			_ = s.pool.QueryRow(r.Context(), `SELECT COALESCE(is_bot, false) FROM users WHERE id=$1`, userID).Scan(&isBot)
+			// Боты могут свободно открывать личные чаты без дружбы.
+			if !friends && !isBot {
 				jsonErr(w, http.StatusForbidden, "not_friends", "нужно быть друзьями или отправить заявку на чат")
 				return
 			}

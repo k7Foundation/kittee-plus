@@ -217,11 +217,11 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var email, login string
 	var avatarURL, bannedReason *string
 	err := s.pool.QueryRow(r.Context(), `
-		SELECT u.id, u.password_hash, u.email_verified, u.email, u.login, u.avatar_url,
+		SELECT u.id, COALESCE(u.password_hash, ''), u.email_verified, COALESCE(u.email, ''), u.login, u.avatar_url,
 		       COALESCE(a.is_banned, false), a.banned_reason
 		FROM users u
 		LEFT JOIN advcusers a ON a.user_id = u.id
-		WHERE u.login = $1 OR u.email = $2
+		WHERE (u.login = $1 OR u.email = $2) AND COALESCE(u.is_bot, false) = false
 		ORDER BY u.id LIMIT 1`, identifier, identifier).
 		Scan(&userID, &passwordHash, &emailVerified, &email, &login, &avatarURL, &banned, &bannedReason)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -448,16 +448,18 @@ func (s *server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		var userID int64
-		var emailVerified bool
+		var emailVerified, isBot bool
 		var banned bool
 		var bannedReason *string
 		err := s.pool.QueryRow(r.Context(), `
-			SELECT u.id, u.email_verified, COALESCE(a.is_banned, false), a.banned_reason
-			FROM sessions s
-			JOIN users u ON u.id = s.user_id
+			SELECT u.id, u.email_verified, COALESCE(a.is_banned, false), a.banned_reason, COALESCE(u.is_bot, false)
+			FROM users u
 			LEFT JOIN advcusers a ON a.user_id = u.id
-			WHERE s.token_hash = $1 AND s.expires_at > now()`, hashToken(token)).
-			Scan(&userID, &emailVerified, &banned, &bannedReason)
+			WHERE u.id = COALESCE(
+				(SELECT s.user_id FROM sessions s WHERE s.token_hash = $1 AND s.expires_at > now() LIMIT 1),
+				(SELECT t.user_id FROM mcp_tokens t WHERE t.token_hash = $1 AND t.revoked_at IS NULL LIMIT 1)
+			)`, hashToken(token)).
+			Scan(&userID, &emailVerified, &banned, &bannedReason, &isBot)
 		if errors.Is(err, pgx.ErrNoRows) {
 			jsonErr(w, http.StatusUnauthorized, "invalid_session", "session is invalid or expired")
 			return
@@ -475,10 +477,12 @@ func (s *server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 			jsonErr(w, http.StatusForbidden, "account_banned", reason)
 			return
 		}
-		if s.cfg.RequireEmailVerification && !emailVerified {
+		if s.cfg.RequireEmailVerification && !emailVerified && !isBot {
 			jsonErr(w, http.StatusForbidden, "email_not_verified", "verify your email before using Kittee Plus")
 			return
 		}
+		// Отмечаем использование MCP/бот-токена (для обычных сессий — 0 строк).
+		_, _ = s.pool.Exec(r.Context(), `UPDATE mcp_tokens SET last_used_at = now() WHERE token_hash = $1 AND revoked_at IS NULL`, hashToken(token))
 
 		ctx := context.WithValue(r.Context(), userIDKey, userID)
 		next(w, r.WithContext(ctx))
@@ -488,18 +492,19 @@ func (s *server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 	userID := r.Context().Value(userIDKey).(int64)
 	var email, login string
-	var emailVerified bool
+	var emailVerified, isBot bool
+	var botKind *string
 	var admin, moder, verifica, maxed, kitteeAccount, advancedBanner bool
 	var banner, avatarURL *string
 	err := s.pool.QueryRow(r.Context(), `
-		SELECT u.email, u.login, u.email_verified, u.avatar_url,
+		SELECT COALESCE(u.email, ''), u.login, u.email_verified, u.avatar_url, COALESCE(u.is_bot, false), u.bot_kind,
 		       COALESCE(a.is_admin, false), COALESCE(a.is_moder, false),
 		       COALESCE(a.verifica, false), COALESCE(a.maxed_verifica, false),
 		       COALESCE(a.kittee_account, false), COALESCE(a.have_advanced_banner, false),
 		       a.banner
 		FROM users u LEFT JOIN advcusers a ON a.user_id = u.id
 		WHERE u.id = $1`, userID).
-		Scan(&email, &login, &emailVerified, &avatarURL, &admin, &moder, &verifica, &maxed, &kitteeAccount, &advancedBanner, &banner)
+		Scan(&email, &login, &emailVerified, &avatarURL, &isBot, &botKind, &admin, &moder, &verifica, &maxed, &kitteeAccount, &advancedBanner, &banner)
 	if err != nil {
 		log.Printf("me query: %v", err)
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not load profile")
@@ -528,6 +533,8 @@ func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"email":           email,
 		"login":           login,
 		"email_verified":  emailVerified,
+		"is_bot":          isBot,
+		"bot_kind":        botKind,
 		"avatar_url":      avatarURL,
 		"badges":          badges,
 		"advanced_banner": advancedBanner,

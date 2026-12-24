@@ -13,11 +13,11 @@ CREATE EXTENSION IF NOT EXISTS citext;
 
 CREATE TABLE IF NOT EXISTS users (
     id                   BIGSERIAL PRIMARY KEY,
-    email                CITEXT NOT NULL UNIQUE,
+    email                CITEXT UNIQUE,
     login                CITEXT NOT NULL UNIQUE,
     "desc"               TEXT,
     displayusername      TEXT,
-    password_hash        TEXT NOT NULL,
+    password_hash        TEXT,
     email_verified       BOOLEAN NOT NULL DEFAULT FALSE,
     verification_token   TEXT,
     verification_sent_at TIMESTAMPTZ,
@@ -26,7 +26,10 @@ CREATE TABLE IF NOT EXISTS users (
     updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_login_at        TIMESTAMPTZ,
     avatar_url           TEXT,
-    banner_url           TEXT NOT NULL DEFAULT '/assets/banner10k.png'
+    banner_url           TEXT NOT NULL DEFAULT '/assets/banner10k.png',
+    is_bot               BOOLEAN NOT NULL DEFAULT FALSE,
+    bot_kind             TEXT,
+    bot_owner_id         BIGINT REFERENCES users (id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS users_verification_token_idx
@@ -47,6 +50,8 @@ CREATE TRIGGER users_set_updated_at
 
 COMMENT ON TABLE users IS 'Kittee Plus users';
 COMMENT ON COLUMN users.password_hash IS 'Password hash (PBKDF2), never plaintext';
+COMMENT ON COLUMN users.is_bot IS 'Бот (MCP или обычный): без email и пароля, вход только по токену';
+COMMENT ON COLUMN users.bot_kind IS 'Вид бота: mcp или regular';
 
 -- ------------------------------------------------------------- advcusers
 
@@ -242,5 +247,36 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 CREATE INDEX IF NOT EXISTS notifications_user_idx ON notifications (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS notifications_unread_idx ON notifications (user_id) WHERE read_at IS NULL;
+
+
+-- --------------------------------------------------- mcp tokens / reports
+
+CREATE TABLE IF NOT EXISTS mcp_tokens (
+    id           BIGSERIAL PRIMARY KEY,
+    user_id      BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    name         TEXT NOT NULL DEFAULT 'mcp',
+    token_hash   TEXT NOT NULL UNIQUE,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_used_at TIMESTAMPTZ,
+    revoked_at   TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS mcp_tokens_user_idx ON mcp_tokens (user_id);
+CREATE INDEX IF NOT EXISTS mcp_tokens_active_idx ON mcp_tokens (token_hash) WHERE revoked_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS reports (
+    id          BIGSERIAL PRIMARY KEY,
+    reporter_id BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    target_type TEXT NOT NULL CHECK (target_type IN ('post', 'comment', 'user', 'message')),
+    target_id   BIGINT NOT NULL,
+    reason      TEXT NOT NULL,
+    details     TEXT,
+    status      TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'reviewed', 'dismissed', 'actioned')),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    reviewed_at TIMESTAMPTZ,
+    reviewed_by BIGINT REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS reports_reporter_idx ON reports (reporter_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS reports_target_idx ON reports (target_type, target_id);
+CREATE INDEX IF NOT EXISTS reports_open_idx ON reports (created_at DESC) WHERE status = 'open';
 
 COMMIT;

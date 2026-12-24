@@ -15,6 +15,9 @@ Backend для **Kittee Plus** — мобильного приложения (Ki
 | `interests.go` | корректировка интересов пользователя по ключевым словам |
 | `mail.go` | отправка писем через SMTP |
 | `db.go` | пул подключений PostgreSQL |
+| `bots.go` | MCP/бот-токены, создание ботов, репорты |
+| `notifications.go` | шаблонные уведомления и WebSocket |
+| `recommendations.go` | умные рекомендации постов |
 | `schema.sql` | базовый SQL для создания схемы БД нового инстанса |
 
 Фронтенд в репозиторий не входит: `frontend/` — старая заглушка, она в `.gitignore`.
@@ -95,9 +98,20 @@ curl http://127.0.0.1:8494/config
 - `GET /api/v1/chats`, `POST /api/v1/chats`, `POST /api/v1/chats/request`, `POST /api/v1/chats/group`, `GET /api/v1/chats/{id}/messages`, `POST /api/v1/chats/{id}/messages`;
 - `GET /api/v1/friends`, `POST /api/v1/friends`;
 - `GET /api/v1/recommendations?limit=&offset=` — умные рекомендации постов (интересы, подписки, вовлечённость, свежесть, просмотры, разнообразие авторов); в ответе у постов есть `score` и `reasons`;
+- `GET /api/v1/mcp/tokens`, `POST /api/v1/mcp/tokens` — список и создание MCP-токенов (сам токен показывается один раз при создании);
+- `DELETE /api/v1/mcp/tokens/{id}` — отозвать токен;
+- `GET /api/v1/mcp/bots`, `POST /api/v1/mcp/bots` — список и создание бота (`{"username":"@mybot","kind":"mcp"|"regular"}`, возвращает токен бота);
+- `POST /api/v1/reports`, `GET /api/v1/reports` — репорт на `post`/`comment`/`user`/`message` (доступно пользователям и ботам; админы видят все репорты, остальные — свои);
 - `GET /api/v1/notifications?limit=&offset=` — уведомления и счётчик `unread`;
 - `POST /api/v1/notifications/{id}/read`, `POST /api/v1/notifications/read-all`;
 - `GET /api/v1/ws?token=<session_token>` — WebSocket-уведомления в реальном времени.
+
+## MCP-токены и боты
+
+- **MCP-токен** — Bearer-токен (`kpm_...`), создаётся через `POST /api/v1/mcp/tokens`; работает как обычная авторизация (`Authorization: Bearer <token>`) для API и `/api/v1/ws`. В БД хранится только SHA-256.
+- **MCP-бот** — отдельный вид пользователя (`is_bot=true`, `bot_kind="mcp"`): без email и пароля, только `@username` и токен. Создаётся через `POST /api/v1/mcp/bots`; возвращает токен один раз. Бот может постить, комментировать, лайкать, репортить, пользоваться чатами (в том числе открывать личные чаты без дружбы).
+- **Обычный бот** — то же самое с `kind: "regular"` (`bot_kind="regular"`).
+- Вход по логину/паролю для ботов отключён; авторизация только по токену. Токен можно отозвать через `DELETE /api/v1/mcp/tokens/{id}`.
 
 ## WebSocket-уведомления
 
@@ -126,7 +140,7 @@ curl http://127.0.0.1:8494/config
 
 ## MCP-сервер для нейросетей
 
-В `cmd/kitteeplus-mcp` есть MCP-сервер (stdio, JSON-RPC 2.0), который отдаёт API Kittee Plus как инструменты для LLM/агентов: конфиг, лента, рекомендации, посты, лайки, комментарии, профили, группы, чаты, друзья, уведомления, верификация почты.
+В `cmd/kitteeplus-mcp` есть MCP-сервер (stdio, JSON-RPC 2.0), который отдаёт API Kittee Plus как инструменты для LLM/агентов: конфиг, лента, рекомендации, посты, лайки, комментарии, профили, группы, чаты, друзья, уведомления, верификация почты, создание MCP-токенов/ботов и репорты.
 Посты, созданные через MCP (`create_post`), автоматически получают метку `ai_generated: true`
 (в лентах и рекомендациях у поста есть поле `ai_generated`).
 

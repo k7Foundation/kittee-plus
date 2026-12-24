@@ -166,17 +166,20 @@ func (s *server) wsAuthUser(r *http.Request) (int64, bool) {
 	}
 	var userID int64
 	var emailVerified, banned bool
+	var isBot bool
 	err := s.pool.QueryRow(r.Context(), `
-		SELECT u.id, u.email_verified, COALESCE(a.is_banned, false)
-		FROM sessions s
-		JOIN users u ON u.id = s.user_id
+		SELECT u.id, u.email_verified, COALESCE(a.is_banned, false), COALESCE(u.is_bot, false)
+		FROM users u
 		LEFT JOIN advcusers a ON a.user_id = u.id
-		WHERE s.token_hash = $1 AND s.expires_at > now()`, hashToken(token)).
-		Scan(&userID, &emailVerified, &banned)
+		WHERE u.id = COALESCE(
+			(SELECT s.user_id FROM sessions s WHERE s.token_hash = $1 AND s.expires_at > now() LIMIT 1),
+			(SELECT t.user_id FROM mcp_tokens t WHERE t.token_hash = $1 AND t.revoked_at IS NULL LIMIT 1)
+		)`, hashToken(token)).
+		Scan(&userID, &emailVerified, &banned, &isBot)
 	if err != nil || banned {
 		return 0, false
 	}
-	if s.cfg.RequireEmailVerification && !emailVerified {
+	if s.cfg.RequireEmailVerification && !emailVerified && !isBot {
 		return 0, false
 	}
 	return userID, true
