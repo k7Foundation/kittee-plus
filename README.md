@@ -52,6 +52,13 @@ Backend для **Kittee Plus** — мобильного приложения (Ki
 | `RegistrationDisabledReason` | причина, отдаваемая при выключенной регистрации |
 | `ChatEncryptionKey` | base64 32-байтовый ключ AES-256-GCM для шифрования сообщений чатов (обязателен; `openssl rand -base64 32`) |
 
+## Публичная страница инстанса
+
+`deploy/landing.php` и `deploy/nginx-kitteeplus.conf` — страница `kitteeplus.nikiya.xyz`
+с кнопкой на GitHub, статистикой пользователей/публикаций, рейтингом активнейших
+и контактами админов. Данные читаются напрямую из БД через PDO; параметры подключения
+берутся из `/etc/kitteeplus/db.ini` (шаблон `deploy/db.ini.example`, права `640 root:www-data`).
+
 ## Сборка и запуск
 
 ```bash
