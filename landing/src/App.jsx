@@ -57,11 +57,11 @@ export default function App() {
               </M3eButton>
             </div>
             <M3eChipSet className="feature-chips">
-              <M3eChip label="Лента и рекомендации" />
-              <M3eChip label="Чаты" />
-              <M3eChip label="MCP-токены и боты" />
-              <M3eChip label="Приватность" />
-              <M3eChip label="WebSocket" />
+              <M3eChip>Лента и рекомендации</M3eChip>
+              <M3eChip>Чаты</M3eChip>
+              <M3eChip>MCP-токены и боты</M3eChip>
+              <M3eChip>Приватность</M3eChip>
+              <M3eChip>WebSocket</M3eChip>
             </M3eChipSet>
           </div>
         </M3eCard>
@@ -88,7 +88,7 @@ export default function App() {
               </div>
               {!stats ? <M3eLoadingIndicator /> : (
                 <M3eList className="m3e-list">
-                  {(stats.leaders || []).map((u, i) => (
+                  {(stats?.leaders || []).map((u, i) => (
                     <M3eListItem key={u.id} className="m3e-row">
                       <M3eAvatar slot="start" className="avatar">
                         {(u.login || 'K')[0].toUpperCase()}
@@ -104,7 +104,7 @@ export default function App() {
                       <div slot="trailing-supporting-text" className="rank">#{i + 1}</div>
                     </M3eListItem>
                   ))}
-                  {!(stats.leaders || []).length && <p className="muted">Пока нет данных об активности.</p>}
+                  {!(stats?.leaders || []).length && <p className="muted">Пока нет данных об активности.</p>}
                 </M3eList>
               )}
             </div>
@@ -117,7 +117,7 @@ export default function App() {
                 <h2>Контакты админов</h2>
               </div>
               <M3eList className="m3e-list">
-                {(stats.admins || []).map(a => (
+                {(stats?.admins || []).map(a => (
                   <M3eListItem key={a.id} className="m3e-row">
                     <M3eAvatar slot="start" className="avatar">{(a.name || a.login || 'A')[0].toUpperCase()}</M3eAvatar>
                     <div slot="headline">{displayName(a)}</div>
@@ -138,7 +138,7 @@ export default function App() {
                     Открыть
                   </M3eButton>
                 </M3eListItem>
-                {stats && !(stats.admins || []).length && <p className="muted">Администраторы не указаны.</p>}
+                {stats && !(stats?.admins || []).length && <p className="muted">Администраторы не указаны.</p>}
               </M3eList>
             </div>
           </M3eCard>
