@@ -14,16 +14,18 @@ import (
 
 // Notification is a single real-time or stored user notification.
 type Notification struct {
-	ID             int64      `json:"id"`
-	Type           string     `json:"type"`
-	ActorID        *int64     `json:"actor_id,omitempty"`
-	ActorLogin     *string    `json:"actor_login,omitempty"`
-	ActorAvatarURL *string    `json:"actor_avatar_url,omitempty"`
-	PostID         *int64     `json:"post_id,omitempty"`
-	CommentID      *int64     `json:"comment_id,omitempty"`
-	Message        string     `json:"message"`
-	CreatedAt      time.Time  `json:"created_at"`
-	ReadAt         *time.Time `json:"read_at,omitempty"`
+	ID             int64             `json:"id"`
+	Type           string            `json:"type"`
+	Template       string            `json:"template"`
+	Params         map[string]string `json:"params"`
+	ActorID        *int64            `json:"actor_id,omitempty"`
+	ActorLogin     *string           `json:"actor_login,omitempty"`
+	ActorAvatarURL *string           `json:"actor_avatar_url,omitempty"`
+	PostID         *int64            `json:"post_id,omitempty"`
+	CommentID      *int64            `json:"comment_id,omitempty"`
+	Message        string            `json:"message"`
+	CreatedAt      time.Time         `json:"created_at"`
+	ReadAt         *time.Time        `json:"read_at,omitempty"`
 }
 
 type wsClient struct {
@@ -75,21 +77,40 @@ func (h *notificationHub) sendToUser(userID int64, payload []byte) {
 }
 
 // SendNotification сохраняет уведомление в БД и пушит его получателю по WebSocket.
-func (s *server) SendNotification(ctx context.Context, recipientID, actorID int64, typ string, postID, commentID *int64, message string) {
+// template — стабильный ключ шаблона (like_post, like_photos, comment_post, follow_user),
+// message — шаблонный текст с плейсхолдерами ({actor}, {preview}) для клиентов,
+// params — значения плейсхолдеров. Клиенты сами локализуют текст.
+func (s *server) SendNotification(ctx context.Context, recipientID, actorID int64, typ, template string, postID, commentID *int64, params map[string]string) {
 	if recipientID == 0 || recipientID == actorID {
 		return
 	}
+	templates := map[string]string{
+		"like_post":    "{actor} liked your post",
+		"like_photos":  "{actor} liked your photos",
+		"comment_post": "{actor} commented on your post: {preview}",
+		"follow_user":  "{actor} started following you",
+	}
+	message := templates[template]
+	if message == "" {
+		message = "{actor}"
+	}
+	if params == nil {
+		params = map[string]string{}
+	}
+	paramsJSON, _ := json.Marshal(params)
 	var n Notification
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO notifications (user_id, actor_id, type, post_id, comment_id, message)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING id, created_at`, recipientID, actorID, typ, postID, commentID, message).
+		INSERT INTO notifications (user_id, actor_id, type, template, params, post_id, comment_id, message)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		RETURNING id, created_at`, recipientID, actorID, typ, template, paramsJSON, postID, commentID, message).
 		Scan(&n.ID, &n.CreatedAt)
 	if err != nil {
 		log.Printf("notification insert: %v", err)
 		return
 	}
 	n.Type = typ
+	n.Template = template
+	n.Params = params
 	n.Message = message
 	n.PostID = postID
 	n.CommentID = commentID
@@ -190,7 +211,7 @@ func (s *server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		rows, err := s.pool.Query(ctx, `
-			SELECT n.id, n.type, n.actor_id, u.login, u.avatar_url, n.post_id, n.comment_id,
+			SELECT n.id, n.type, n.template, n.params, n.actor_id, u.login, u.avatar_url, n.post_id, n.comment_id,
 			       n.message, n.created_at, n.read_at
 			FROM notifications n LEFT JOIN users u ON u.id = n.actor_id
 			WHERE n.user_id = $1 AND n.read_at IS NULL
@@ -201,9 +222,14 @@ func (s *server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		defer rows.Close()
 		for rows.Next() {
 			var n Notification
-			if rows.Scan(&n.ID, &n.Type, &n.ActorID, &n.ActorLogin, &n.ActorAvatarURL,
+			var paramsRaw []byte
+			if rows.Scan(&n.ID, &n.Type, &n.Template, &paramsRaw, &n.ActorID, &n.ActorLogin, &n.ActorAvatarURL,
 				&n.PostID, &n.CommentID, &n.Message, &n.CreatedAt, &n.ReadAt) != nil {
 				continue
+			}
+			_ = json.Unmarshal(paramsRaw, &n.Params)
+			if n.Params == nil {
+				n.Params = map[string]string{}
 			}
 			if payload, err := json.Marshal(n); err == nil {
 				select {
@@ -241,7 +267,7 @@ func (s *server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 		offset = 0
 	}
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT n.id, n.type, n.actor_id, u.login, u.avatar_url, n.post_id, n.comment_id,
+		SELECT n.id, n.type, n.template, n.params, n.actor_id, u.login, u.avatar_url, n.post_id, n.comment_id,
 		       n.message, n.created_at, n.read_at
 		FROM notifications n LEFT JOIN users u ON u.id = n.actor_id
 		WHERE n.user_id = $1
@@ -255,8 +281,13 @@ func (s *server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 	items := []Notification{}
 	for rows.Next() {
 		var n Notification
-		if rows.Scan(&n.ID, &n.Type, &n.ActorID, &n.ActorLogin, &n.ActorAvatarURL,
+		var paramsRaw []byte
+		if rows.Scan(&n.ID, &n.Type, &n.Template, &paramsRaw, &n.ActorID, &n.ActorLogin, &n.ActorAvatarURL,
 			&n.PostID, &n.CommentID, &n.Message, &n.CreatedAt, &n.ReadAt) == nil {
+			_ = json.Unmarshal(paramsRaw, &n.Params)
+			if n.Params == nil {
+				n.Params = map[string]string{}
+			}
 			items = append(items, n)
 		}
 	}

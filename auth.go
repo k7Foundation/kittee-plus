@@ -536,9 +536,10 @@ func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 }
 
 type createPostRequest struct {
-	Body     string  `json:"body"`
-	ImageIDs []int64 `json:"image_ids"`
-	GroupID  *int64  `json:"group_id"`
+	Body        string  `json:"body"`
+	ImageIDs    []int64 `json:"image_ids"`
+	GroupID     *int64  `json:"group_id"`
+	AIGenerated bool    `json:"ai_generated"`
 }
 
 func (s *server) handleCreatePost(w http.ResponseWriter, r *http.Request) {
@@ -556,7 +557,8 @@ func (s *server) handleCreatePost(w http.ResponseWriter, r *http.Request) {
 	var postID int64
 	var createdAt time.Time
 	err := s.pool.QueryRow(r.Context(), `
-		INSERT INTO posts (user_id, body, group_id) VALUES ($1, $2, $3) RETURNING id, created_at`, userID, body, req.GroupID).
+		INSERT INTO posts (user_id, body, group_id, ai_generated) VALUES ($1, $2, $3, $4) RETURNING id, created_at`,
+		userID, body, req.GroupID, req.AIGenerated).
 		Scan(&postID, &createdAt)
 	if err != nil {
 		log.Printf("create post: %v", err)
@@ -574,5 +576,6 @@ func (s *server) handleCreatePost(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id": postID, "user_id": userID, "body": body, "created_at": createdAt,
+		"ai_generated": req.AIGenerated,
 	})
 }

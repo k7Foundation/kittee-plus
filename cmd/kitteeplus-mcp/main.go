@@ -82,7 +82,7 @@ func tools() []toolDef {
 		{"get_feed", "Лента постов", schema(map[string]any{"limit": pInt("Сколько постов (1-50)"), "offset": pInt("Смещение")})},
 		{"get_recommendations", "Умные рекомендации постов для текущего пользователя", schema(map[string]any{"limit": pInt("Сколько постов (1-50)"), "offset": pInt("Смещение")})},
 		{"get_me", "Профиль текущего пользователя", schema(map[string]any{})},
-		{"create_post", "Создать пост", schema(map[string]any{"body": pString("Текст поста"), "image_ids": pIntArray("ID загруженных изображений"), "group_id": pInt("ID группы (необязательно)")}, "body")},
+		{"create_post", "Создать пост (всегда помечается как сгенерированный ИИ: ai_generated=true)", schema(map[string]any{"body": pString("Текст поста"), "image_ids": pIntArray("ID загруженных изображений"), "group_id": pInt("ID группы (необязательно)")}, "body")},
 		{"like_post", "Поставить лайк посту", schema(map[string]any{"post_id": pInt("ID поста")}, "post_id")},
 		{"unlike_post", "Убрать лайк с поста", schema(map[string]any{"post_id": pInt("ID поста")}, "post_id")},
 		{"get_comments", "Комментарии к посту", schema(map[string]any{"post_id": pInt("ID поста")}, "post_id")},
@@ -247,7 +247,7 @@ func (c *apiClient) callTool(name string, args map[string]any) (string, bool) {
 	case "get_me":
 		res, err = c.request("GET", "/api/me", nil)
 	case "create_post":
-		body := map[string]any{"body": argString(args, "body")}
+		body := map[string]any{"body": argString(args, "body"), "ai_generated": true}
 		if ids := argInt64Slice(args, "image_ids"); len(ids) > 0 {
 			body["image_ids"] = ids
 		}

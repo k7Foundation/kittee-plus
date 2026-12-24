@@ -94,7 +94,8 @@ CREATE TABLE IF NOT EXISTS posts (
     user_id    BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     body       TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ai_generated BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 CREATE INDEX IF NOT EXISTS posts_user_id_idx ON posts (user_id);
@@ -231,6 +232,8 @@ CREATE TABLE IF NOT EXISTS notifications (
     user_id    BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     actor_id   BIGINT REFERENCES users (id) ON DELETE SET NULL,
     type       TEXT NOT NULL,
+    template   TEXT NOT NULL DEFAULT '',
+    params     JSONB NOT NULL DEFAULT '{}'::jsonb,
     post_id    BIGINT REFERENCES posts (id) ON DELETE CASCADE,
     comment_id BIGINT REFERENCES comments (id) ON DELETE CASCADE,
     message    TEXT NOT NULL,

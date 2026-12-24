@@ -128,8 +128,8 @@ func (s *server) handleFollow(w http.ResponseWriter, r *http.Request) {
 	if notifyFollow {
 		var actorLogin string
 		_ = s.pool.QueryRow(r.Context(), `SELECT login FROM users WHERE id = $1`, viewerID).Scan(&actorLogin)
-		s.SendNotification(r.Context(), targetID, viewerID, "follow", nil, nil,
-			"Пользователь @"+actorLogin+" подписался на вас")
+		s.SendNotification(r.Context(), targetID, viewerID, "follow", "follow_user", nil, nil,
+			map[string]string{"actor": "@" + actorLogin})
 	}
 	var followers int64
 	_ = s.pool.QueryRow(r.Context(), `SELECT count(*) FROM followers WHERE followed_id=$1`, targetID).Scan(&followers)
@@ -179,8 +179,8 @@ func (s *server) handleComments(w http.ResponseWriter, r *http.Request) {
 			if r := []rune(preview); len(r) > 80 {
 				preview = string(r[:80]) + "…"
 			}
-			s.SendNotification(r.Context(), ownerID, userID, "comment", &postID, &commentID,
-				"Пользователь @"+actorLogin+" прокомментировал ваш пост: "+preview)
+			s.SendNotification(r.Context(), ownerID, userID, "comment", "comment_post", &postID, &commentID,
+				map[string]string{"actor": "@" + actorLogin, "preview": preview})
 		}
 		writeJSON(w, http.StatusCreated, map[string]string{"status": "ok"})
 		return

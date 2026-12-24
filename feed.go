@@ -27,18 +27,19 @@ type feedImage struct {
 }
 
 type feedPost struct {
-	ID        int64       `json:"id"`
-	Body      string      `json:"body"`
-	CreatedAt time.Time   `json:"created_at"`
-	Author    feedAuthor  `json:"author"`
-	Likes     int64       `json:"likes"`
-	Comments  int64       `json:"comments"`
-	Liked     bool        `json:"liked"`
-	GroupID   *int64      `json:"group_id"`
-	GroupName *string     `json:"group_name"`
-	Images    []feedImage `json:"images"`
-	Score     float64     `json:"score,omitempty"`
-	Reasons   []string    `json:"reasons,omitempty"`
+	ID          int64       `json:"id"`
+	Body        string      `json:"body"`
+	CreatedAt   time.Time   `json:"created_at"`
+	AIGenerated bool        `json:"ai_generated"`
+	Author      feedAuthor  `json:"author"`
+	Likes       int64       `json:"likes"`
+	Comments    int64       `json:"comments"`
+	Liked       bool        `json:"liked"`
+	GroupID     *int64      `json:"group_id"`
+	GroupName   *string     `json:"group_name"`
+	Images      []feedImage `json:"images"`
+	Score       float64     `json:"score,omitempty"`
+	Reasons     []string    `json:"reasons,omitempty"`
 
 	score float64
 }
@@ -105,7 +106,7 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err = s.pool.Query(r.Context(), `
-		SELECT p.id, p.body, p.created_at,
+		SELECT p.id, p.body, p.created_at, p.ai_generated,
 		       u.id, u.login, u.displayusername, u.avatar_url,
 		       COALESCE(a.is_admin, false), COALESCE(a.is_moder, false),
 		       COALESCE(a.verifica, false), COALESCE(a.maxed_verifica, false),
@@ -133,7 +134,7 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 		var post feedPost
 		var admin, moder, verifica, maxed, account bool
 		if err := rows.Scan(
-			&post.ID, &post.Body, &post.CreatedAt,
+			&post.ID, &post.Body, &post.CreatedAt, &post.AIGenerated,
 			&post.Author.ID, &post.Author.Login, &post.Author.DisplayName, &post.Author.AvatarURL,
 			&admin, &moder, &verifica, &maxed, &account,
 			&post.Likes, &post.Comments, &post.Liked, &post.GroupID, &post.GroupName,
@@ -255,13 +256,12 @@ func (s *server) handleLike(w http.ResponseWriter, r *http.Request) {
 			_ = s.adjustInterests(r.Context(), userID, body, 1)
 			var actorLogin string
 			_ = s.pool.QueryRow(r.Context(), `SELECT login FROM users WHERE id = $1`, userID).Scan(&actorLogin)
-			var message string
+			template := "like_post"
 			if imageCount > 0 {
-				message = "Пользователь @" + actorLogin + " лайкнул ваши фотографии"
-			} else {
-				message = "Пользователь @" + actorLogin + " лайкнул ваш пост"
+				template = "like_photos"
 			}
-			s.SendNotification(r.Context(), ownerID, userID, "like", &postID, nil, message)
+			s.SendNotification(r.Context(), ownerID, userID, "like", template, &postID, nil,
+				map[string]string{"actor": "@" + actorLogin})
 		}
 	}
 

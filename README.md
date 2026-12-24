@@ -98,20 +98,27 @@ curl http://127.0.0.1:8494/config
 {
   "id": 12,
   "type": "like",
+  "template": "like_post",
+  "params": {"actor": "@someuser"},
   "actor_id": 5,
   "actor_login": "someuser",
   "post_id": 42,
-  "message": "Пользователь @someuser лайкнул ваш пост",
+  "message": "{actor} liked your post",
   "created_at": "2026-01-01T12:00:00Z"
 }
 ```
 
-Типы событий: `like` (лайк поста или фотографий), `comment` (комментарий к посту), `follow` (подписка).
+Уведомления шаблонные: `type` — категория (`like`, `comment`, `follow`),
+`template` — ключ шаблона (`like_post`, `like_photos`, `comment_post`, `follow_user`),
+`params` — значения плейсхолдеров (`actor`, `preview`), `message` — шаблонный текст
+с плейсхолдерами. Клиент сам локализует текст под свой язык, подставляя `params`.
 Уведомления также сохраняются в таблице `notifications` и доступны через REST.
 
 ## MCP-сервер для нейросетей
 
 В `cmd/kitteeplus-mcp` есть MCP-сервер (stdio, JSON-RPC 2.0), который отдаёт API Kittee Plus как инструменты для LLM/агентов: конфиг, лента, рекомендации, посты, лайки, комментарии, профили, группы, чаты, друзья, уведомления, верификация почты.
+Посты, созданные через MCP (`create_post`), автоматически получают метку `ai_generated: true`
+(в лентах и рекомендациях у поста есть поле `ai_generated`).
 
 ```bash
 go build -o kitteeplus-mcp ./cmd/kitteeplus-mcp
