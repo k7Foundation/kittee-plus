@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/cipher"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -44,9 +45,10 @@ type contextKey string
 const userIDKey contextKey = "userID"
 
 type server struct {
-	pool *pgxpool.Pool
-	cfg  *Config
-	hub  *notificationHub
+	pool       *pgxpool.Pool
+	cfg        *Config
+	hub        *notificationHub
+	chatCipher cipher.AEAD
 }
 
 type apiError struct {

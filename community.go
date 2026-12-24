@@ -163,6 +163,26 @@ func (s *server) handleComments(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, http.StatusBadRequest, "bad_request", "body is required")
 			return
 		}
+		var ownerID int64
+		if err := s.pool.QueryRow(r.Context(), `SELECT user_id FROM posts WHERE id = $1`, postID).Scan(&ownerID); err != nil {
+			jsonErr(w, http.StatusNotFound, "not_found", "post not found")
+			return
+		}
+		if ownerID != userID {
+			privacy, err := s.getPrivacy(r.Context(), ownerID)
+			if err != nil {
+				jsonErr(w, http.StatusInternalServerError, "internal", "could not check privacy")
+				return
+			}
+			if privacy.WhoCanComment == "nobody" {
+				jsonErr(w, http.StatusForbidden, "comments_disabled", "автор запретил комментарии")
+				return
+			}
+			if privacy.WhoCanComment == "friends" && !s.areFriends(r.Context(), userID, ownerID) {
+				jsonErr(w, http.StatusForbidden, "friends_only", "комментировать могут только друзья автора")
+				return
+			}
+		}
 		var commentID int64
 		err := s.pool.QueryRow(r.Context(), `
 			INSERT INTO comments (post_id, user_id, body) VALUES ($1,$2,$3)
@@ -171,17 +191,14 @@ func (s *server) handleComments(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, http.StatusInternalServerError, "internal", "could not add comment")
 			return
 		}
-		var ownerID int64
-		if err := s.pool.QueryRow(r.Context(), `SELECT user_id FROM posts WHERE id = $1`, postID).Scan(&ownerID); err == nil {
-			var actorLogin string
-			_ = s.pool.QueryRow(r.Context(), `SELECT login FROM users WHERE id = $1`, userID).Scan(&actorLogin)
-			preview := strings.TrimSpace(req.Body)
-			if r := []rune(preview); len(r) > 80 {
-				preview = string(r[:80]) + "…"
-			}
-			s.SendNotification(r.Context(), ownerID, userID, "comment", "comment_post", &postID, &commentID,
-				map[string]string{"actor": "@" + actorLogin, "preview": preview})
+		var actorLogin string
+		_ = s.pool.QueryRow(r.Context(), `SELECT login FROM users WHERE id = $1`, userID).Scan(&actorLogin)
+		preview := strings.TrimSpace(req.Body)
+		if r := []rune(preview); len(r) > 80 {
+			preview = string(r[:80]) + "…"
 		}
+		s.SendNotification(r.Context(), ownerID, userID, "comment", "comment_post", &postID, &commentID,
+			map[string]string{"actor": "@" + actorLogin, "preview": preview})
 		writeJSON(w, http.StatusCreated, map[string]string{"status": "ok"})
 		return
 	}
@@ -312,6 +329,13 @@ func (s *server) handleChats(w http.ResponseWriter, r *http.Request) {
 				jsonErr(w, http.StatusBadRequest, "bad_request", "invalid user")
 				return
 			}
+			if !s.isBotUser(r.Context(), userID) && !s.areFriends(r.Context(), userID, req.UserID) {
+				privacy, err := s.getPrivacy(r.Context(), req.UserID)
+				if err == nil && privacy.WhoCanMessageFirst == "nobody" {
+					jsonErr(w, http.StatusForbidden, "messages_disabled", "пользователь запретил писать ему первым")
+					return
+				}
+			}
 			var id int64
 			err := s.pool.QueryRow(r.Context(), `
 				INSERT INTO conversations (type, created_by, status) VALUES ('direct',$1,'pending') RETURNING id`, userID).Scan(&id)
@@ -350,15 +374,23 @@ func (s *server) handleChats(w http.ResponseWriter, r *http.Request) {
 				jsonErr(w, http.StatusBadRequest, "bad_request", "invalid user")
 				return
 			}
-			var friends, isBot bool
-			_ = s.pool.QueryRow(r.Context(), `
-				SELECT EXISTS (SELECT 1 FROM friendships WHERE status='accepted' AND
-				  ((user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1)))`, userID, req.UserID).Scan(&friends)
-			_ = s.pool.QueryRow(r.Context(), `SELECT COALESCE(is_bot, false) FROM users WHERE id=$1`, userID).Scan(&isBot)
-			// Боты могут свободно открывать личные чаты без дружбы.
+			isBot := s.isBotUser(r.Context(), userID)
+			friends := s.areFriends(r.Context(), userID, req.UserID)
+			// Боты могут свободно открывать личные чаты без дружбы и без ограничений приватности.
 			if !friends && !isBot {
-				jsonErr(w, http.StatusForbidden, "not_friends", "нужно быть друзьями или отправить заявку на чат")
-				return
+				privacy, err := s.getPrivacy(r.Context(), req.UserID)
+				if err != nil {
+					jsonErr(w, http.StatusInternalServerError, "internal", "could not check privacy")
+					return
+				}
+				switch privacy.WhoCanMessageFirst {
+				case "nobody":
+					jsonErr(w, http.StatusForbidden, "messages_disabled", "пользователь запретил писать ему первым")
+					return
+				case "request":
+					jsonErr(w, http.StatusForbidden, "chat_request_required", "пользователь принимает только запросы на чат")
+					return
+				}
 			}
 			var id int64
 			err := s.pool.QueryRow(r.Context(), `
@@ -400,6 +432,10 @@ func (s *server) handleChats(w http.ResponseWriter, r *http.Request) {
 		var lastBody *string
 		var lastAt *time.Time
 		if rows.Scan(&id, &typ, &name, &banner, &status, &lastBody, &lastAt) == nil {
+			if lastBody != nil {
+				decrypted := s.decryptChatBody(*lastBody)
+				lastBody = &decrypted
+			}
 			items = append(items, map[string]any{
 				"id": id, "type": typ, "name": name, "banner_url": banner,
 				"status": status, "last_message": lastBody, "last_at": lastAt,
@@ -431,7 +467,13 @@ func (s *server) handleMessages(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, http.StatusBadRequest, "bad_request", "body is required")
 			return
 		}
-		_, err := s.pool.Exec(r.Context(), `INSERT INTO messages (conversation_id,sender_id,body) VALUES ($1,$2,$3)`, chatID, userID, strings.TrimSpace(req.Body))
+		encrypted, err := s.encryptChatBody(strings.TrimSpace(req.Body))
+		if err != nil {
+			log.Printf("encrypt chat message: %v", err)
+			jsonErr(w, http.StatusInternalServerError, "internal", "could not encrypt message")
+			return
+		}
+		_, err = s.pool.Exec(r.Context(), `INSERT INTO messages (conversation_id,sender_id,body) VALUES ($1,$2,$3)`, chatID, userID, encrypted)
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "internal", "could not send message")
 			return
@@ -458,7 +500,7 @@ func (s *server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		var avatar *string
 		if rows.Scan(&id, &body, &created, &senderID, &login, &avatar) == nil {
 			items = append(items, map[string]any{
-				"id": id, "body": body, "created_at": created,
+				"id": id, "body": s.decryptChatBody(body), "created_at": created,
 				"sender": map[string]any{"id": senderID, "login": login, "avatar_url": avatar},
 			})
 		}
@@ -484,7 +526,26 @@ func (s *server) handleFriends(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		} else {
-			_, err := s.pool.Exec(r.Context(), `
+			if s.areFriends(r.Context(), userID, req.UserID) {
+				writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+				return
+			}
+			privacy, err := s.getPrivacy(r.Context(), req.UserID)
+			if err != nil {
+				jsonErr(w, http.StatusInternalServerError, "internal", "could not check privacy")
+				return
+			}
+			switch privacy.WhoCanFriend {
+			case "nobody":
+				jsonErr(w, http.StatusForbidden, "friend_requests_disabled", "пользователь запретил заявки в друзья")
+				return
+			case "friends_of_friends":
+				if !s.areFriendsOfFriends(r.Context(), userID, req.UserID) {
+					jsonErr(w, http.StatusForbidden, "friends_of_friends_only", "заявку можно отправить только через друзей друзей")
+					return
+				}
+			}
+			_, err = s.pool.Exec(r.Context(), `
 				INSERT INTO friendships (user_id,friend_id) VALUES ($1,$2)
 				ON CONFLICT (user_id,friend_id) DO UPDATE SET status='pending'`, userID, req.UserID)
 			if err != nil {

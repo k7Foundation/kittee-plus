@@ -113,6 +113,8 @@ func tools() []toolDef {
 		{"list_mcp_tokens", "Список MCP-токенов текущего аккаунта", schema(map[string]any{})},
 		{"create_mcp_bot", "Создать бота без email/пароля: только @username и токен", schema(map[string]any{"username": pString("@username бота (3-32 символа)"), "kind": pString("mcp или regular (по умолчанию mcp)"), "name": pString("Отображаемое имя")}, "username")},
 		{"list_mcp_bots", "Список созданных вами ботов", schema(map[string]any{})},
+		{"get_privacy", "Настройки конфиденциальности текущего пользователя", schema(map[string]any{})},
+		{"update_privacy", "Обновить настройки конфиденциальности (who_can_message_first: all|request|nobody, who_can_friend_request: all|friends_of_friends|nobody, who_can_comment: all|friends|nobody)", schema(map[string]any{"who_can_message_first": pString("all, request или nobody"), "who_can_friend_request": pString("all, friends_of_friends или nobody"), "who_can_comment": pString("all, friends или nobody")})},
 		{"report_content", "Пожаловаться на пост, комментарий, пользователя или сообщение", schema(map[string]any{"target_type": pString("post, comment, user или message"), "target_id": pInt("ID цели"), "reason": pString("Краткая причина"), "details": pString("Подробности")}, "target_type", "target_id", "reason")},
 	}
 }
@@ -320,6 +322,20 @@ func (c *apiClient) callTool(name string, args map[string]any) (string, bool) {
 		res, err = c.request("POST", "/api/v1/mcp/bots", map[string]any{"username": argString(args, "username"), "kind": argString(args, "kind"), "name": argString(args, "name")})
 	case "list_mcp_bots":
 		res, err = c.request("GET", "/api/v1/mcp/bots", nil)
+	case "get_privacy":
+		res, err = c.request("GET", "/api/v1/privacy", nil)
+	case "update_privacy":
+		body := map[string]any{}
+		if v := argString(args, "who_can_message_first"); v != "" {
+			body["who_can_message_first"] = v
+		}
+		if v := argString(args, "who_can_friend_request"); v != "" {
+			body["who_can_friend_request"] = v
+		}
+		if v := argString(args, "who_can_comment"); v != "" {
+			body["who_can_comment"] = v
+		}
+		res, err = c.request("PATCH", "/api/v1/privacy", body)
 	case "report_content":
 		body := map[string]any{"target_type": argString(args, "target_type"), "reason": argString(args, "reason"), "details": argString(args, "details")}
 		if id, ok := argInt64(args, "target_id"); ok {

@@ -42,5 +42,8 @@
     <true/>
     <key>RegistrationDisabledReason</key>
     <string></string>
+    <!-- base64 32 bytes for AES-256-GCM chat encryption; generate: openssl rand -base64 32 -->
+    <key>ChatEncryptionKey</key>
+    <string>CHANGE_ME_BASE64_32_BYTES</string>
 </dict>
 </plist>

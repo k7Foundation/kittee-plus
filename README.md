@@ -16,6 +16,8 @@ Backend для **Kittee Plus** — мобильного приложения (Ki
 | `mail.go` | отправка писем через SMTP |
 | `db.go` | пул подключений PostgreSQL |
 | `bots.go` | MCP/бот-токены, создание ботов, репорты |
+| `crypto.go` | серверное шифрование сообщений чатов (AES-256-GCM) |
+| `privacy.go` | настройки конфиденциальности и проверки доступа |
 | `notifications.go` | шаблонные уведомления и WebSocket |
 | `recommendations.go` | умные рекомендации постов |
 | `schema.sql` | базовый SQL для создания схемы БД нового инстанса |
@@ -46,6 +48,7 @@ Backend для **Kittee Plus** — мобильного приложения (Ki
 | `RegistrationEnabled` | разрешена ли регистрация |
 | `RequireEmailVerification` | требовать ли подтверждение email для входа |
 | `RegistrationDisabledReason` | причина, отдаваемая при выключенной регистрации |
+| `ChatEncryptionKey` | base64 32-байтовый ключ AES-256-GCM для шифрования сообщений чатов (обязателен; `openssl rand -base64 32`) |
 
 ## Сборка и запуск
 
@@ -98,6 +101,10 @@ curl http://127.0.0.1:8494/config
 - `GET /api/v1/chats`, `POST /api/v1/chats`, `POST /api/v1/chats/request`, `POST /api/v1/chats/group`, `GET /api/v1/chats/{id}/messages`, `POST /api/v1/chats/{id}/messages`;
 - `GET /api/v1/friends`, `POST /api/v1/friends`;
 - `GET /api/v1/recommendations?limit=&offset=` — умные рекомендации постов (интересы, подписки, вовлечённость, свежесть, просмотры, разнообразие авторов); в ответе у постов есть `score` и `reasons`;
+- `GET /api/v1/privacy`, `PUT|PATCH /api/v1/privacy` — настройки конфиденциальности:
+  - `who_can_message_first`: `all` (Все), `request` (Запрос, по умолчанию), `nobody` (Никто);
+  - `who_can_friend_request`: `all` (Все, по умолчанию), `friends_of_friends` (Друзья друзей), `nobody` (Никто);
+  - `who_can_comment`: `all` (Все, по умолчанию), `friends` (Друзья), `nobody` (Никто);
 - `GET /api/v1/mcp/tokens`, `POST /api/v1/mcp/tokens` — список и создание MCP-токенов (сам токен показывается один раз при создании);
 - `DELETE /api/v1/mcp/tokens/{id}` — отозвать токен;
 - `GET /api/v1/mcp/bots`, `POST /api/v1/mcp/bots` — список и создание бота (`{"username":"@mybot","kind":"mcp"|"regular"}`, возвращает токен бота);
@@ -105,6 +112,24 @@ curl http://127.0.0.1:8494/config
 - `GET /api/v1/notifications?limit=&offset=` — уведомления и счётчик `unread`;
 - `POST /api/v1/notifications/{id}/read`, `POST /api/v1/notifications/read-all`;
 - `GET /api/v1/ws?token=<session_token>` — WebSocket-уведомления в реальном времени.
+
+## Шифрование чатов
+
+Сообщения чатов хранятся в БД зашифрованными на сервере: AES-256-GCM (средний уровень,
+ключ из `ChatEncryptionKey`). Формат: `enc:v1:<base64(nonce+ciphertext)>`; старые открытые
+сообщения продолжают читаться. Расшифровка прозрачна для API.
+
+## Настройки конфиденциальности
+
+Хранятся в `privacy_settings` (значение по умолчанию — если строки нет).
+API: `GET /api/v1/privacy` возвращает текущие значения и `options` со списком допустимых,
+`PUT|PATCH /api/v1/privacy` обновляет переданные поля.
+
+- **Кто может мне написать первым** (`who_can_message_first`): `all`, `request`, `nobody`.
+  Друзья всегда могут написать; боты могут открывать чаты свободно.
+  При `request` не-друг получает `403 chat_request_required` (нужно `POST /api/v1/chats` с `type: "request"`).
+- **Кто может добавить в друзья первым** (`who_can_friend_request`): `all`, `friends_of_friends`, `nobody`.
+- **Кто может комментировать** (`who_can_comment`): `all`, `friends`, `nobody`.
 
 ## MCP-токены и боты
 

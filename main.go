@@ -47,6 +47,8 @@ type Config struct {
 	RegistrationDisabledReason string `json:"registration_disabled_reason"`
 
 	SMTP SMTPConfig
+
+	ChatEncryptionKey string
 }
 
 // loadPlist reads the simple XML plist config into cfg.
@@ -127,6 +129,8 @@ func loadPlist(path string, cfg *Config) error {
 				cfg.SMTP.FromEmail = s
 			case "RegistrationDisabledReason":
 				cfg.RegistrationDisabledReason = s
+			case "ChatEncryptionKey":
+				cfg.ChatEncryptionKey = s
 			}
 			key = ""
 		case "integer":
@@ -221,7 +225,11 @@ func main() {
 	}
 	defer pool.Close()
 
-	s := &server{pool: pool, cfg: &cfg, hub: newNotificationHub()}
+	chatCipher, err := initChatCipher(cfg.ChatEncryptionKey)
+	if err != nil {
+		log.Fatalf("chat encryption: %v", err)
+	}
+	s := &server{pool: pool, cfg: &cfg, hub: newNotificationHub(), chatCipher: chatCipher}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -294,6 +302,8 @@ func main() {
 	mux.HandleFunc("POST /api/friends", s.withAuth(s.handleFriends))
 
 	mux.HandleFunc("GET /api/recommendations", s.withAuth(s.handleRecommendations))
+
+	mux.HandleFunc("/api/privacy", s.withAuth(s.handlePrivacy))
 
 	mux.HandleFunc("/api/mcp/tokens", s.withAuth(s.handleMCPTokens))
 	mux.HandleFunc("DELETE /api/mcp/tokens/{id}", s.withAuth(s.handleMCPTokenRevoke))
