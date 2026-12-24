@@ -65,7 +65,7 @@ func (s *server) handleRecommendations(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := s.pool.Query(r.Context(), `
 		SELECT p.id, p.body, p.created_at,
-		       u.id, u.login, u.displayusername, u.avatar_url,
+		       u.id, u.login, u.displayusername, u.avatar_url, `+s.kvExpr("u")+`,
 		       COALESCE(a.is_admin, false), COALESCE(a.is_moder, false),
 		       COALESCE(a.verifica, false), COALESCE(a.maxed_verifica, false),
 		       COALESCE(a.kittee_account, false),
@@ -102,7 +102,7 @@ func (s *server) handleRecommendations(w http.ResponseWriter, r *http.Request) {
 		var imageCount int64
 		if err := rows.Scan(
 			&p.ID, &p.Body, &p.CreatedAt,
-			&p.Author.ID, &p.Author.Login, &p.Author.DisplayName, &p.Author.AvatarURL,
+			&p.Author.ID, &p.Author.Login, &p.Author.DisplayName, &p.Author.AvatarURL, &p.Author.KV,
 			&admin, &moder, &verifica, &maxed, &account,
 			&p.Likes, &p.Comments, &p.Liked, &p.GroupID, &p.GroupName,
 			&imageCount, &following, &rp.affinityLikes, &rp.affinityComments,
@@ -110,6 +110,8 @@ func (s *server) handleRecommendations(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		p.Author.Badges = badgePaths(admin, moder, verifica, maxed, account)
+		p.Author.OriginalKV = p.Author.KV
+		p.Author.Migrated = p.Author.KV
 		p.Images = []feedImage{}
 		reasons := []string{}
 

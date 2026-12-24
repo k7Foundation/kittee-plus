@@ -17,6 +17,9 @@ type feedAuthor struct {
 	DisplayName *string  `json:"display_username"`
 	AvatarURL   *string  `json:"avatar_url"`
 	Badges      []string `json:"badges"`
+	KV          bool     `json:"kv"`
+	OriginalKV  bool     `json:"original_kv_user"`
+	Migrated    bool     `json:"account_migrated"`
 }
 
 type feedImage struct {
@@ -107,7 +110,7 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 
 	rows, err = s.pool.Query(r.Context(), `
 		SELECT p.id, p.body, p.created_at, p.ai_generated,
-		       u.id, u.login, u.displayusername, u.avatar_url,
+		       u.id, u.login, u.displayusername, u.avatar_url, `+s.kvExpr("u")+`,
 		       COALESCE(a.is_admin, false), COALESCE(a.is_moder, false),
 		       COALESCE(a.verifica, false), COALESCE(a.maxed_verifica, false),
 		       COALESCE(a.kittee_account, false),
@@ -135,7 +138,7 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 		var admin, moder, verifica, maxed, account bool
 		if err := rows.Scan(
 			&post.ID, &post.Body, &post.CreatedAt, &post.AIGenerated,
-			&post.Author.ID, &post.Author.Login, &post.Author.DisplayName, &post.Author.AvatarURL,
+			&post.Author.ID, &post.Author.Login, &post.Author.DisplayName, &post.Author.AvatarURL, &post.Author.KV,
 			&admin, &moder, &verifica, &maxed, &account,
 			&post.Likes, &post.Comments, &post.Liked, &post.GroupID, &post.GroupName,
 		); err != nil {
@@ -143,6 +146,8 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		post.Author.Badges = badgePaths(admin, moder, verifica, maxed, account)
+		post.Author.OriginalKV = post.Author.KV
+		post.Author.Migrated = post.Author.KV
 		post.Images = []feedImage{}
 
 		hours := time.Since(post.CreatedAt).Hours()

@@ -365,6 +365,35 @@ MCP-токен привязан к аккаунту пользователя и 
 
 ---
 
+## 6.1. Флаг KV (официальный клиент)
+
+Официальный клиент работает с флагом `kv` аккаунта:
+
+- `GET /config` отдаёт `kv_supported` — поддерживает ли инстанс этот флаг.
+- `kv: true` означает, что пользователь — **оригинальный пользователь Kittee Videos**,
+  а его аккаунт **прошёл миграции**.
+
+Поля приходят:
+
+- в `user` ответа `POST /api/v1/login`;
+- в `GET /api/v1/me`;
+- в `GET /api/v1/users/{id}/profile`;
+- в `author` постов ленты (`/api/v1/feed`, `/api/v1/feed/public`) и рекомендаций.
+
+Пример:
+
+```json
+{
+  "login": "old_kv_user",
+  "kv": true,
+  "original_kv_user": true,
+  "account_migrated": true
+}
+```
+
+Если флаг не установлен или инстанс не поддерживает колонку `kv` — все три поля `false`.
+Клиент может показывать по ним отметку «Original Kittee Videos» / «аккаунт перенесён».
+
 ## 7. WebSocket-уведомления
 
 Подключение: `wss://<host>/api/v1/ws?token=<session_or_mcp_token>`
@@ -411,3 +440,4 @@ REST-дубль: `GET /api/v1/notifications?limit=30&offset=0` (возвраща
 - [ ] WebSocket подключается и локализует шаблонные уведомления.
 - [ ] Создание MCP-токена (`POST /api/v1/mcp/tokens`) и его отзыв.
 - [ ] Создание бота (`POST /api/v1/mcp/bots`) и проверка работы с его токеном.
+- [ ] Официальный клиент: `kv` / `original_kv_user` / `account_migrated` в логине, `/me`, профиле и ленте.

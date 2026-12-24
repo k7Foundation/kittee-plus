@@ -133,6 +133,18 @@ API: `GET /api/v1/privacy` возвращает текущие значения 
 - **Кто может добавить в друзья первым** (`who_can_friend_request`): `all`, `friends_of_friends`, `nobody`.
 - **Кто может комментировать** (`who_can_comment`): `all`, `friends`, `nobody`.
 
+## Флаг KV (официальный клиент)
+
+Флаг `kv` в `users` означает оригинального пользователя Kittee Videos, аккаунт прошёл миграции.
+Колонка есть в официальной БД (`kittee`) и добавляется миграцией
+`migrations/012_kv_flag.sql`; в базовой `schema.sql` для неофициальных инстансов её нет.
+Сервер сам определяет наличие колонки при старте:
+
+- `GET /config` → `kv_supported: true|false`;
+- если `kv = true`, в ответах `login`, `/api/v1/me`, профиля и авторов ленты/рекомендаций
+  выставляются `kv: true`, `original_kv_user: true`, `account_migrated: true`;
+- если колонки нет или флаг не стоит — все три поля `false`.
+
 ## MCP-токены и боты
 
 - **MCP-токен** — Bearer-токен (`kpm_...`), создаётся через `POST /api/v1/mcp/tokens`; работает как обычная авторизация (`Authorization: Bearer <token>`) для API и `/api/v1/ws`. В БД хранится только SHA-256.

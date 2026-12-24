@@ -30,6 +30,9 @@ type profileResponse struct {
 	Posts       int64     `json:"posts"`
 	IsFollowing bool      `json:"is_following"`
 	IsSelf      bool      `json:"is_self"`
+	KV          bool      `json:"kv"`
+	OriginalKV  bool      `json:"original_kv_user"`
+	Migrated    bool      `json:"account_migrated"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 
@@ -49,12 +52,13 @@ func (s *server) handleProfile(w http.ResponseWriter, r *http.Request) {
 		       (SELECT count(*) FROM followers f WHERE f.followed_id = u.id),
 		       (SELECT count(*) FROM followers f WHERE f.follower_id = u.id),
 		       (SELECT count(*) FROM posts p WHERE p.user_id = u.id),
-		       EXISTS (SELECT 1 FROM followers f WHERE f.follower_id = $2 AND f.followed_id = u.id)
+		       EXISTS (SELECT 1 FROM followers f WHERE f.follower_id = $2 AND f.followed_id = u.id),
+		       `+s.kvExpr("u")+`
 		FROM users u LEFT JOIN advcusers a ON a.user_id = u.id WHERE u.id = $1`,
 		targetID, viewerID).
 		Scan(&p.ID, &p.Login, &p.Email, &p.DisplayName, &p.AvatarURL, &p.BannerURL, &p.CreatedAt,
 			&admin, &moder, &verifica, &maxed, &account,
-			&p.Followers, &p.Following, &p.Posts, &p.IsFollowing)
+			&p.Followers, &p.Following, &p.Posts, &p.IsFollowing, &p.KV)
 	if errors.Is(err, pgx.ErrNoRows) {
 		jsonErr(w, http.StatusNotFound, "not_found", "user not found")
 		return
@@ -66,6 +70,8 @@ func (s *server) handleProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	p.Badges = badgePaths(admin, moder, verifica, maxed, account)
 	p.IsSelf = viewerID == targetID
+	p.OriginalKV = p.KV
+	p.Migrated = p.KV
 	writeJSON(w, http.StatusOK, p)
 }
 

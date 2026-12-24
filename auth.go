@@ -45,10 +45,11 @@ type contextKey string
 const userIDKey contextKey = "userID"
 
 type server struct {
-	pool       *pgxpool.Pool
-	cfg        *Config
-	hub        *notificationHub
-	chatCipher cipher.AEAD
+	pool        *pgxpool.Pool
+	cfg         *Config
+	hub         *notificationHub
+	chatCipher  cipher.AEAD
+	kvSupported bool
 }
 
 type apiError struct {
@@ -215,17 +216,17 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	var userID int64
 	var passwordHash string
-	var emailVerified, banned bool
+	var emailVerified, banned, kv bool
 	var email, login string
 	var avatarURL, bannedReason *string
 	err := s.pool.QueryRow(r.Context(), `
 		SELECT u.id, COALESCE(u.password_hash, ''), u.email_verified, COALESCE(u.email, ''), u.login, u.avatar_url,
-		       COALESCE(a.is_banned, false), a.banned_reason
+		       COALESCE(a.is_banned, false), a.banned_reason, `+s.kvExpr("u")+`
 		FROM users u
 		LEFT JOIN advcusers a ON a.user_id = u.id
 		WHERE (u.login = $1 OR u.email = $2) AND COALESCE(u.is_bot, false) = false
 		ORDER BY u.id LIMIT 1`, identifier, identifier).
-		Scan(&userID, &passwordHash, &emailVerified, &email, &login, &avatarURL, &banned, &bannedReason)
+		Scan(&userID, &passwordHash, &emailVerified, &email, &login, &avatarURL, &banned, &bannedReason, &kv)
 	if errors.Is(err, pgx.ErrNoRows) {
 		jsonErr(w, http.StatusUnauthorized, "invalid_credentials", "invalid login or password")
 		return
@@ -270,11 +271,14 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		"token":      token,
 		"expires_at": expiresAt,
 		"user": map[string]any{
-			"id":             userID,
-			"email":          email,
-			"login":          login,
-			"email_verified": emailVerified,
-			"avatar_url":     avatarURL,
+			"id":               userID,
+			"email":            email,
+			"login":            login,
+			"email_verified":   emailVerified,
+			"avatar_url":       avatarURL,
+			"kv":               kv,
+			"original_kv_user": kv,
+			"account_migrated": kv,
 		},
 	})
 }
@@ -494,7 +498,7 @@ func (s *server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 	userID := r.Context().Value(userIDKey).(int64)
 	var email, login string
-	var emailVerified, isBot bool
+	var emailVerified, isBot, kv bool
 	var botKind *string
 	var admin, moder, verifica, maxed, kitteeAccount, advancedBanner bool
 	var banner, avatarURL *string
@@ -503,10 +507,10 @@ func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(a.is_admin, false), COALESCE(a.is_moder, false),
 		       COALESCE(a.verifica, false), COALESCE(a.maxed_verifica, false),
 		       COALESCE(a.kittee_account, false), COALESCE(a.have_advanced_banner, false),
-		       a.banner
+		       a.banner, `+s.kvExpr("u")+`
 		FROM users u LEFT JOIN advcusers a ON a.user_id = u.id
 		WHERE u.id = $1`, userID).
-		Scan(&email, &login, &emailVerified, &avatarURL, &isBot, &botKind, &admin, &moder, &verifica, &maxed, &kitteeAccount, &advancedBanner, &banner)
+		Scan(&email, &login, &emailVerified, &avatarURL, &isBot, &botKind, &admin, &moder, &verifica, &maxed, &kitteeAccount, &advancedBanner, &banner, &kv)
 	if err != nil {
 		log.Printf("me query: %v", err)
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not load profile")
@@ -531,16 +535,19 @@ func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id":              userID,
-		"email":           email,
-		"login":           login,
-		"email_verified":  emailVerified,
-		"is_bot":          isBot,
-		"bot_kind":        botKind,
-		"avatar_url":      avatarURL,
-		"badges":          badges,
-		"advanced_banner": advancedBanner,
-		"banner":          banner,
+		"id":               userID,
+		"email":            email,
+		"login":            login,
+		"email_verified":   emailVerified,
+		"is_bot":           isBot,
+		"bot_kind":         botKind,
+		"kv":               kv,
+		"original_kv_user": kv,
+		"account_migrated": kv,
+		"avatar_url":       avatarURL,
+		"badges":           badges,
+		"advanced_banner":  advancedBanner,
+		"banner":           banner,
 	})
 }
 

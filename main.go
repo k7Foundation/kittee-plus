@@ -19,6 +19,7 @@ type PublicConfig struct {
 	Service                    string `json:"service"`
 	APIVersion                 string `json:"api_version"`
 	APIBase                    string `json:"api_base"`
+	KVSupported                bool   `json:"kv_supported"`
 	InstanceName               string `json:"instance_name"`
 	RegistrationEnabled        bool   `json:"registration_enabled"`
 	RequireEmailVerification   bool   `json:"require_email_verification"`
@@ -229,7 +230,15 @@ func main() {
 	if err != nil {
 		log.Fatalf("chat encryption: %v", err)
 	}
-	s := &server{pool: pool, cfg: &cfg, hub: newNotificationHub(), chatCipher: chatCipher}
+	var kvSupported bool
+	if err := pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM information_schema.columns
+			WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'kv'
+		)`).Scan(&kvSupported); err != nil {
+		log.Printf("kv column detection: %v", err)
+	}
+	s := &server{pool: pool, cfg: &cfg, hub: newNotificationHub(), chatCipher: chatCipher, kvSupported: kvSupported}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -245,6 +254,7 @@ func main() {
 			Service:                    "kitteeplus",
 			APIVersion:                 apiVersion,
 			APIBase:                    "/api/v1",
+			KVSupported:                s.kvSupported,
 			InstanceName:               cfg.InstanceName,
 			RegistrationEnabled:        cfg.RegistrationEnabled,
 			RequireEmailVerification:   cfg.RequireEmailVerification,
