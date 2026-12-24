@@ -6,6 +6,29 @@
 
 ---
 
+## 0. Менеджер инстансов (рекомендовано)
+
+Рекомендуется добавить в клиент **менеджер инстансов**: экран/настройку, где пользователь
+может выбрать сервер Kittee Plus, добавить свой инстанс и переключаться между ними.
+Токены сессии и MCP-токены привязываются к выбранному инстансу и хранятся отдельно.
+
+**Официальный инстанс по умолчанию:** `https://kitteeplus.nikiya.xyz`
+
+```json
+{
+  "default_instance": {
+    "name": "Kittee Plus",
+    "url": "https://kitteeplus.nikiya.xyz",
+    "api_base": "https://kitteeplus.nikiya.xyz/api/v1",
+    "official": true
+  }
+}
+```
+
+При добавлении инстанса проверяйте `GET <url>/config`:
+`service == "kitteeplus"`, `api_version == "v1"`, `official_instance` и `kv_supported`
+(флаг KV имеет смысл только на официальном инстансе).
+
 ## 1. Базовые сведения об API
 
 - Канонический префикс: `https://<host>/api/v1`
@@ -427,6 +450,7 @@ REST-дубль: `GET /api/v1/notifications?limit=30&offset=0` (возвраща
 
 ## 8. Проверка после интеграции
 
+- [ ] Менеджер инстансов: по умолчанию официальный `https://kitteeplus.nikiya.xyz`, можно добавить свой
 - [ ] Клиент читает `/config` и учитывает `require_email_verification` / `registration_enabled`.
 - [ ] Регистрация, вход, обработка `403 email_not_verified`.
 - [ ] Deep link подтверждения email + `doineedtoreverifyemail` / `resend-verification`.

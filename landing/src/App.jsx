@@ -8,7 +8,6 @@ import { M3eChip, M3eChipSet } from '@m3e/react/chips'
 import { M3eDivider } from '@m3e/react/divider'
 import { M3eIcon } from '@m3e/react/icon'
 import { M3eList, M3eListItem } from '@m3e/react/list'
-import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eTheme } from '@m3e/react/theme'
 
 const GITHUB = 'https://github.com/k7Foundation/kittee-plus'
@@ -83,30 +82,11 @@ export default function App() {
           <M3eCard variant="outlined" className="panel">
             <div slot="content">
               <div className="panel-head">
-                <M3eIcon variant="rounded" name="leaderboard" />
+                <M3eIcon variant="rounded" name="auto_graph" />
                 <h2>Активнейшие пользователи</h2>
               </div>
-              {!stats ? <M3eLoadingIndicator /> : (
-                <M3eList className="m3e-list">
-                  {(stats?.leaders || []).map((u, i) => (
-                    <M3eListItem key={u.id} className="m3e-row">
-                      <M3eAvatar slot="leading" className="avatar">
-                        {(u.login || 'K')[0].toUpperCase()}
-                      </M3eAvatar>
-                      <div className="row-title">
-                        {displayName(u)}
-                        {u.is_admin && <M3eBadge size="small">ADMIN</M3eBadge>}
-                        {u.kv && <M3eBadge size="small">KV</M3eBadge>}
-                      </div>
-                      <div slot="supporting-text">
-                        Посты: {u.posts} · Комменты: {u.comments} · Сообщения: {u.messages} · Входы: {u.logins}
-                      </div>
-                      <div slot="trailing" className="rank">#{i + 1}</div>
-                    </M3eListItem>
-                  ))}
-                  {!(stats?.leaders || []).length && <p className="muted">Пока нет данных об активности.</p>}
-                </M3eList>
-              )}
+              <div className="big-number">{s.top_active ?? '—'}</div>
+              <p className="muted">Пользователи, которые оставили публикации, комментарии, сообщения или входили в аккаунт.</p>
             </div>
           </M3eCard>
 
@@ -119,14 +99,9 @@ export default function App() {
               <M3eList className="m3e-list">
                 {(stats?.admins || []).map(a => (
                   <M3eListItem key={a.id} className="m3e-row">
-                    <M3eAvatar slot="leading" className="avatar">{(a.name || a.login || 'A')[0].toUpperCase()}</M3eAvatar>
+                    <M3eAvatar slot="leading" className="avatar">{(a.name || a.username || 'A')[0].toUpperCase()}</M3eAvatar>
                     <div>{displayName(a)}</div>
-                    <div slot="supporting-text">Администратор · {a.username || "@" + (a.login || "")}</div>
-                    {a.email && (
-                      <M3eButton slot="trailing" variant="text" size="small" href={'mailto:' + a.email}>
-                        {a.email}
-                      </M3eButton>
-                    )}
+                    <div slot="supporting-text">Администратор</div>
                   </M3eListItem>
                 ))}
                 <M3eDivider />
@@ -134,11 +109,8 @@ export default function App() {
                   <M3eAvatar slot="leading" className="avatar">GH</M3eAvatar>
                   <div>Исходный код и issues</div>
                   <div slot="supporting-text">GitHub</div>
-                  <M3eButton slot="trailing" variant="text" size="small" href={GITHUB} target="_blank" rel="noopener">
-                    Открыть
-                  </M3eButton>
+                  <M3eButton slot="trailing" variant="text" size="small" href={GITHUB} target="_blank" rel="noopener">Открыть</M3eButton>
                 </M3eListItem>
-                {stats && !(stats?.admins || []).length && <p className="muted">Администраторы не указаны.</p>}
               </M3eList>
             </div>
           </M3eCard>

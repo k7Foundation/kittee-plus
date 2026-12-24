@@ -1,8 +1,25 @@
 /* Semantic tokens are owned by m3e-theme; expressive brand overrides only. */
-html { font-family: Roboto, sans-serif; color-scheme: dark; }
-body { margin: 0; font-family: Roboto, sans-serif; }
+
+/* Английский: Google Sans Flex с максимальным ROND (100); русский: Roboto Flex. */
+@font-face {
+  font-family: 'Kittee Latin';
+  font-style: normal;
+  font-weight: 100 900;
+  font-stretch: 25% 151%;
+  font-display: swap;
+  font-variation-settings: "ROND" 100;
+  src: url(https://fonts.gstatic.com/s/googlesansflex/v28/t5t2IQcYNIWbFgDgAAzZ34auoVyXkJCOjsOqNGFbN5hF8LG572o.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  --kittee-font: 'Kittee Latin', 'Roboto Flex', sans-serif;
+}
+html { font-family: var(--kittee-font); color-scheme: dark; }
+body { margin: 0; font-family: var(--kittee-font); }
 
 m3e-theme {
+  font-family: var(--kittee-font);
   --md-sys-color-surface: #0d1220 !important;
   --md-sys-color-on-surface: #f2f4ff !important;
   --md-sys-color-on-surface-variant: #b9c3e2 !important;
@@ -19,7 +36,7 @@ m3e-theme {
   --md-sys-color-on-tertiary-container: #c4f5ec !important;
   --md-sys-color-outline-variant: #2c3754 !important;
   display: block; min-height: 100vh;
-  background: radial-gradient(900px 520px at 12% -12%, #263160 0%, transparent 65%), var(--md-sys-color-surface);
+  background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
 }
 m3e-card, m3e-button, m3e-chip-set, m3e-chip, m3e-list, m3e-list-item,
@@ -56,6 +73,6 @@ h1 span { color: #a9b8ff; }
 .m3e-list { background: transparent; }
 .m3e-row { border-radius: 20px; }
 .row-title { display: flex; align-items: center; gap: 8px; font-weight: 600; }
-.rank { font-weight: 700; color: #a9b8ff; }
+.big-number { font-size: 48px; font-weight: 800; letter-spacing: -.03em; color: #a9b8ff; line-height: 1.1; margin-bottom: 8px; }
 .error-callout { margin-bottom: 12px; }
 .foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; color: var(--md-sys-color-on-surface-variant); font-size: 13px; padding-top: 6px; }
