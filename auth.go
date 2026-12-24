@@ -348,6 +348,91 @@ func (s *server) handleResendVerification(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+type doINeedToVerifyEmailResponse struct {
+	NeedVerify              bool       `json:"need_verify"`
+	VerificationRequestedAt *time.Time `json:"verification_requested_at,omitempty"`
+}
+
+// handleDoINeedToVerifyEmail сообщает, нужно ли аккаунту подтверждение почты,
+// и время, когда появилась просьба о верификации. Если подтверждение нужно,
+// письмо отправляется сразу же. В режиме без почты всегда возвращает false.
+func (s *server) handleDoINeedToVerifyEmail(w http.ResponseWriter, r *http.Request) {
+	if !s.cfg.RequireEmailVerification || !smtpConfigured(s.cfg.SMTP) {
+		writeJSON(w, http.StatusOK, doINeedToVerifyEmailResponse{NeedVerify: false})
+		return
+	}
+
+	var email string
+	if r.Method == http.MethodPost {
+		var req struct {
+			Email string `json:"email"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(r.Body).Decode(&req)
+		}
+		email = strings.ToLower(strings.TrimSpace(req.Email))
+	}
+	if email == "" {
+		email = strings.ToLower(strings.TrimSpace(r.URL.Query().Get("email")))
+	}
+	// Если передан Bearer-токен сессии, берём email из аккаунта.
+	if header := r.Header.Get("Authorization"); strings.HasPrefix(header, "Bearer ") && email == "" {
+		token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+		if token != "" {
+			var sessionEmail string
+			err := s.pool.QueryRow(r.Context(), `
+				SELECT u.email FROM sessions s JOIN users u ON u.id = s.user_id
+				WHERE s.token_hash = $1 AND s.expires_at > now()`, hashToken(token)).Scan(&sessionEmail)
+			if err == nil {
+				email = sessionEmail
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				log.Printf("doineedtoreverifyemail session query: %v", err)
+				jsonErr(w, http.StatusInternalServerError, "internal", "could not check verification")
+				return
+			}
+		}
+	}
+	if email == "" {
+		writeJSON(w, http.StatusOK, doINeedToVerifyEmailResponse{NeedVerify: false})
+		return
+	}
+
+	var userID int64
+	var emailVerified, banned bool
+	err := s.pool.QueryRow(r.Context(), `
+		SELECT u.id, u.email_verified, COALESCE(a.is_banned, false)
+		FROM users u LEFT JOIN advcusers a ON a.user_id = u.id
+		WHERE u.email = $1`, email).Scan(&userID, &emailVerified, &banned)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (emailVerified || banned)) {
+		writeJSON(w, http.StatusOK, doINeedToVerifyEmailResponse{NeedVerify: false})
+		return
+	}
+	if err != nil {
+		log.Printf("doineedtoreverifyemail query: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not check verification")
+		return
+	}
+
+	token, err := randomToken()
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not generate token")
+		return
+	}
+	var sentAt time.Time
+	if err := s.pool.QueryRow(r.Context(), `
+		UPDATE users SET verification_token = $1, verification_sent_at = now()
+		WHERE id = $2 RETURNING verification_sent_at`, token, userID).Scan(&sentAt); err != nil {
+		log.Printf("doineedtoreverifyemail update: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not request verification")
+		return
+	}
+	sendVerificationMailAsync(s.cfg.SMTP, s.cfg.VerifyURL, email, token)
+	writeJSON(w, http.StatusOK, doINeedToVerifyEmailResponse{
+		NeedVerify:              true,
+		VerificationRequestedAt: &sentAt,
+	})
+}
+
 func (s *server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		header := r.Header.Get("Authorization")

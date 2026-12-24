@@ -24,8 +24,12 @@ type SMTPConfig struct {
 // Неблокирующая отправка: регистрация не ждёт SMTP, очередность ограничена.
 var mailSemaphore = make(chan struct{}, 8)
 
+func smtpConfigured(cfg SMTPConfig) bool {
+	return cfg.Host != "" && cfg.User != "" && cfg.Pass != "" && cfg.FromEmail != ""
+}
+
 func sendVerificationMailAsync(cfg SMTPConfig, verifyURL, to, token string) {
-	if cfg.Host == "" || cfg.User == "" || cfg.Pass == "" || cfg.FromEmail == "" {
+	if !smtpConfigured(cfg) {
 		// SMTP не настроен (режим «без почты») — письмо не отправляем.
 		return
 	}

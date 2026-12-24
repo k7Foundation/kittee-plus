@@ -15,7 +15,7 @@ Backend для **Kittee Plus** — мобильного приложения (Ki
 | `interests.go` | корректировка интересов пользователя по ключевым словам |
 | `mail.go` | отправка писем через SMTP |
 | `db.go` | пул подключений PostgreSQL |
-| `migrations/` | SQL-миграции схемы БД |
+| `schema.sql` | базовый SQL для создания схемы БД нового инстанса |
 
 Фронтенд в репозиторий не входит: `frontend/` — старая заглушка, она в `.gitignore`.
 
@@ -67,6 +67,11 @@ curl http://127.0.0.1:8494/config
 - `GET /health` — проверка сервера и БД;
 - `GET /config`, `GET /api/config` — публичная конфигурация;
 - `POST /api/register`, `POST /api/login`, `POST /api/verify`, `POST /api/resend-verification`;
+- `GET|POST /api/doineedtoreverifyemail` — нужно ли аккаунту подтверждение почты:
+  `{"need_verify": true, "verification_requested_at": "..."}` или `{"need_verify": false}`.
+  При `need_verify: true` письмо отправляется сразу же; в режиме без почты всегда `false`.
+  Email передаётся в query (`?email=`) или JSON-теле (`{"email": "..."}`),
+  либо подставляется из Bearer-сессии;
 - `GET /api/feed/public`.
 
 С авторизацией (`Authorization: Bearer <token>`):
@@ -80,17 +85,11 @@ curl http://127.0.0.1:8494/config
 - `GET|POST /api/chats`, `POST /api/chats/request`, `POST /api/chats/group`, `GET|POST /api/chats/{id}/messages`;
 - `GET|POST /api/friends`.
 
-## Миграции
+## Инициализация БД
 
-SQL-файлы в `migrations/` применяются по порядку номеров (`001` … `007`):
+Для нового инстанса схема создаётся одним файлом `schema.sql`:
 
 ```bash
-psql -h 127.0.0.1 -p 8493 -U postgres -d kitteeplusbeta -f migrations/001_users.sql
-# и так далее
+createdb kitteeplus
+psql -d kitteeplus -f schema.sql
 ```
-
-## База данных
-
-Данные старой Kittee Plus (`kitteeplusbeta`) перенесены в БД `kittee`:
-неконфликтующие таблицы скопированы как есть, конфликтующие — с суффиксом `_kp`
-(`users_kp`, `messages_kp`). Бэкапы до слияния: `/root/db-backups/`.
