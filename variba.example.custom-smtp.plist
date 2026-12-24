@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://apple.com">
+<!--
+  Kittee Plus — пример конфигурации с кастомным SMTP-сервером.
+  Скопируйте в variba.plist и заполните своими значениями.
+  Поддерживаются порты 587 (STARTTLS) и 465 (SSL); для порта 25 нужен
+  открытый исходящий трафик, обычно он закрыт у хостингов.
+-->
+<plist version="1.0">
+<dict>
+    <key>InstanceName</key>
+    <string>HELLO KITTEE PLUS</string>
+    <key>DBHost</key>
+    <string>127.0.0.1</string>
+    <key>DBPort</key>
+    <string>5432</string>
+    <key>DBUser</key>
+    <string>postgres</string>
+    <key>DBPassword</key>
+    <string>CHANGE_ME</string>
+    <key>DBName</key>
+    <string>kitteeplus</string>
+    <key>DBSSLMode</key>
+    <string>disable</string>
+    <key>Port</key>
+    <string>8494</string>
+    <key>AppBaseURL</key>
+    <string>https://example.com</string>
+    <key>VerifyURL</key>
+    <string>https://example.com/verify</string>
+    <key>PBKDF2Iterations</key>
+    <integer>60000</integer>
+    <!-- Кастомный SMTP: замените на свой почтовый сервер -->
+    <key>SMTPHost</key>
+    <string>smtp.example.com</string>
+    <key>SMTPPort</key>
+    <string>587</string>
+    <key>SMTPUser</key>
+    <string>user@example.com</string>
+    <key>SMTPPass</key>
+    <string>CHANGE_ME</string>
+    <key>SMTPFromName</key>
+    <string>Kittee Plus</string>
+    <key>SMTPFromEmail</key>
+    <string>noreply@example.com</string>
+    <key>RegistrationEnabled</key>
+    <true/>
+    <key>RequireEmailVerification</key>
+    <true/>
+    <key>RegistrationDisabledReason</key>
+    <string></string>
+</dict>
+</plist>

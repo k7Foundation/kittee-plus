@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://apple.com">
+<!--
+  Kittee Plus — пример конфигурации без почты.
+  Письма не отправляются, подтверждение email отключено:
+  пользователи могут входить сразу после регистрации.
+  Поля SMTP оставлены пустыми намеренно.
+-->
+<plist version="1.0">
+<dict>
+    <key>InstanceName</key>
+    <string>HELLO KITTEE PLUS</string>
+    <key>DBHost</key>
+    <string>127.0.0.1</string>
+    <key>DBPort</key>
+    <string>5432</string>
+    <key>DBUser</key>
+    <string>postgres</string>
+    <key>DBPassword</key>
+    <string>CHANGE_ME</string>
+    <key>DBName</key>
+    <string>kitteeplus</string>
+    <key>DBSSLMode</key>
+    <string>disable</string>
+    <key>Port</key>
+    <string>8494</string>
+    <key>AppBaseURL</key>
+    <string>https://example.com</string>
+    <key>VerifyURL</key>
+    <string>https://example.com/verify</string>
+    <key>PBKDF2Iterations</key>
+    <integer>60000</integer>
+    <key>SMTPHost</key>
+    <string></string>
+    <key>SMTPPort</key>
+    <string></string>
+    <key>SMTPUser</key>
+    <string></string>
+    <key>SMTPPass</key>
+    <string></string>
+    <key>SMTPFromName</key>
+    <string></string>
+    <key>SMTPFromEmail</key>
+    <string></string>
+    <key>RegistrationEnabled</key>
+    <true/>
+    <key>RequireEmailVerification</key>
+    <false/>
+    <key>RegistrationDisabledReason</key>
+    <string></string>
+</dict>
+</plist>

@@ -25,6 +25,10 @@ type SMTPConfig struct {
 var mailSemaphore = make(chan struct{}, 8)
 
 func sendVerificationMailAsync(cfg SMTPConfig, verifyURL, to, token string) {
+	if cfg.Host == "" || cfg.User == "" || cfg.Pass == "" || cfg.FromEmail == "" {
+		// SMTP не настроен (режим «без почты») — письмо не отправляем.
+		return
+	}
 	select {
 	case mailSemaphore <- struct{}{}:
 	default:
