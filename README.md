@@ -133,17 +133,18 @@ API: `GET /api/v1/privacy` возвращает текущие значения 
 - **Кто может добавить в друзья первым** (`who_can_friend_request`): `all`, `friends_of_friends`, `nobody`.
 - **Кто может комментировать** (`who_can_comment`): `all`, `friends`, `nobody`.
 
-## Флаг KV (официальный клиент)
+## Флаг KV (официальный инстанс)
 
 Флаг `kv` в `users` означает оригинального пользователя Kittee Videos, аккаунт прошёл миграции.
-Колонка есть в официальной БД (`kittee`) и добавляется миграцией
-`migrations/012_kv_flag.sql`; в базовой `schema.sql` для неофициальных инстансов её нет.
-Сервер сам определяет наличие колонки при старте:
+Это свойство **инстанса**, а не клиента: колонка есть в официальной БД (`kittee`) и
+добавляется миграцией `migrations/012_kv_flag.sql`; в базовой `schema.sql` для
+неофициальных инстансов её нет. Сервер определяет наличие колонки при старте:
 
-- `GET /config` → `kv_supported: true|false`;
-- если `kv = true`, в ответах `login`, `/api/v1/me`, профиля и авторов ленты/рекомендаций
-  выставляются `kv: true`, `original_kv_user: true`, `account_migrated: true`;
-- если колонки нет или флаг не стоит — все три поля `false`.
+- `GET /config` → `official_instance` и `kv_supported` (`true|false`);
+- при `kv = true` поля `kv`, `original_kv_user`, `account_migrated` выставляются
+  **только в профилях**: `GET /api/v1/me` и `GET /api/v1/users/{id}/profile`;
+- в ленте, рекомендациях и ответе логина этих полей нет — в ленте метку
+  «пользователь Kittee Videos» показывать не нужно.
 
 ## MCP-токены и боты
 

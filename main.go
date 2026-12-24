@@ -19,6 +19,7 @@ type PublicConfig struct {
 	Service                    string `json:"service"`
 	APIVersion                 string `json:"api_version"`
 	APIBase                    string `json:"api_base"`
+	OfficialInstance           bool   `json:"official_instance"`
 	KVSupported                bool   `json:"kv_supported"`
 	InstanceName               string `json:"instance_name"`
 	RegistrationEnabled        bool   `json:"registration_enabled"`
@@ -254,6 +255,7 @@ func main() {
 			Service:                    "kitteeplus",
 			APIVersion:                 apiVersion,
 			APIBase:                    "/api/v1",
+			OfficialInstance:           s.kvSupported,
 			KVSupported:                s.kvSupported,
 			InstanceName:               cfg.InstanceName,
 			RegistrationEnabled:        cfg.RegistrationEnabled,

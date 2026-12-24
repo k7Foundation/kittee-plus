@@ -216,7 +216,8 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	var userID int64
 	var passwordHash string
-	var emailVerified, banned, kv bool
+	var emailVerified, banned bool
+	var _kv bool
 	var email, login string
 	var avatarURL, bannedReason *string
 	err := s.pool.QueryRow(r.Context(), `
@@ -226,7 +227,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		LEFT JOIN advcusers a ON a.user_id = u.id
 		WHERE (u.login = $1 OR u.email = $2) AND COALESCE(u.is_bot, false) = false
 		ORDER BY u.id LIMIT 1`, identifier, identifier).
-		Scan(&userID, &passwordHash, &emailVerified, &email, &login, &avatarURL, &banned, &bannedReason, &kv)
+		Scan(&userID, &passwordHash, &emailVerified, &email, &login, &avatarURL, &banned, &bannedReason, &_kv)
 	if errors.Is(err, pgx.ErrNoRows) {
 		jsonErr(w, http.StatusUnauthorized, "invalid_credentials", "invalid login or password")
 		return
@@ -271,14 +272,11 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		"token":      token,
 		"expires_at": expiresAt,
 		"user": map[string]any{
-			"id":               userID,
-			"email":            email,
-			"login":            login,
-			"email_verified":   emailVerified,
-			"avatar_url":       avatarURL,
-			"kv":               kv,
-			"original_kv_user": kv,
-			"account_migrated": kv,
+			"id":             userID,
+			"email":          email,
+			"login":          login,
+			"email_verified": emailVerified,
+			"avatar_url":     avatarURL,
 		},
 	})
 }
