@@ -10,3 +10,8 @@ frontend/
 /kitteeplus
 *.exe
 .DS_Store
+
+# Live deployment configs (kept on server only)
+/deploy/
+/landing/dist/
+/landing/node_modules
