@@ -2,9 +2,8 @@
 .env
 variba.plist
 
-# Frontend deps and build output
-frontend/node_modules/
-frontend/dist/
+# Frontend is a stub — Kittee Plus is mobile-only now
+frontend/
 
 # Compiled binaries and editor/OS junk
 /kitteeplusapi

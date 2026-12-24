@@ -17,6 +17,7 @@ import (
 // PublicConfig is the Kittee Plus configuration exposed via GET /config.
 type PublicConfig struct {
 	Service                    string `json:"service"`
+	InstanceName               string `json:"instance_name"`
 	RegistrationEnabled        bool   `json:"registration_enabled"`
 	RequireEmailVerification   bool   `json:"require_email_verification"`
 	RegistrationDisabledReason string `json:"registration_disabled_reason"`
@@ -24,6 +25,8 @@ type PublicConfig struct {
 
 // Config holds the settings loaded from variba.plist.
 type Config struct {
+	InstanceName string
+
 	DBHost     string
 	DBPort     string
 	DBUser     string
@@ -88,6 +91,8 @@ func loadPlist(path string, cfg *Config) error {
 				return err
 			}
 			switch key {
+			case "InstanceName":
+				cfg.InstanceName = s
 			case "DBHost":
 				cfg.DBHost = s
 			case "DBPort":
@@ -157,6 +162,9 @@ func main() {
 		log.Fatalf("loadPlist: %v", err)
 	}
 
+	if cfg.InstanceName == "" {
+		cfg.InstanceName = "Kittee Plus"
+	}
 	if cfg.DBPort == "" {
 		cfg.DBPort = "5432"
 	}
@@ -201,6 +209,7 @@ func main() {
 	writeConfig := func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, PublicConfig{
 			Service:                    "kitteeplus",
+			InstanceName:               cfg.InstanceName,
 			RegistrationEnabled:        cfg.RegistrationEnabled,
 			RequireEmailVerification:   cfg.RequireEmailVerification,
 			RegistrationDisabledReason: cfg.RegistrationDisabledReason,
