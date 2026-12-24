@@ -214,7 +214,7 @@ func (s *server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		rows, err := s.pool.Query(ctx, `
-			SELECT n.id, n.type, n.template, n.params, n.actor_id, u.login, u.avatar_url, n.post_id, n.comment_id,
+			SELECT n.id, n.type, n.template, n.params, n.actor_id, ltrim(u.username, '@'), u.avatar_url, n.post_id, n.comment_id,
 			       n.message, n.created_at, n.read_at
 			FROM notifications n LEFT JOIN users u ON u.id = n.actor_id
 			WHERE n.user_id = $1 AND n.read_at IS NULL
@@ -270,7 +270,7 @@ func (s *server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 		offset = 0
 	}
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT n.id, n.type, n.template, n.params, n.actor_id, u.login, u.avatar_url, n.post_id, n.comment_id,
+		SELECT n.id, n.type, n.template, n.params, n.actor_id, ltrim(u.username, '@'), u.avatar_url, n.post_id, n.comment_id,
 		       n.message, n.created_at, n.read_at
 		FROM notifications n LEFT JOIN users u ON u.id = n.actor_id
 		WHERE n.user_id = $1

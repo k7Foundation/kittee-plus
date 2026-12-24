@@ -29,6 +29,17 @@
 `service == "kitteeplus"`, `api_version == "v1"`, `official_instance` и `kv_supported`
 (флаг KV имеет смысл только на официальном инстансе).
 
+## 1.1. Время и часовой пояс
+
+Все временные метки API (`created_at`, `expires_at`, `verification_requested_at`,
+`last_used_at`, `read_at`, `updated` в `/stats.php`) приходят в **UTC** в формате
+ISO 8601 (`2026-12-24T20:47:00Z`). Клиент должен **автоматически переводить их
+в часовой пояс пользователя** (по умолчанию — пояс устройства), без ручного выбора.
+
+- iOS: `ISO8601DateFormatter().date(from: string)` → `date.formatted(date: .abbreviated, time: .shortened)` (использует `TimeZone.current`).
+- Android: `Instant.parse(string).atZone(ZoneId.systemDefault())` → `DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)`.
+- Web/React: `new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso))`.
+
 ## 1. Базовые сведения об API
 
 - Канонический префикс: `https://<host>/api/v1`
@@ -450,6 +461,7 @@ REST-дубль: `GET /api/v1/notifications?limit=30&offset=0` (возвраща
 
 ## 8. Проверка после интеграции
 
+- [ ] Все UTC-времени автоматически отображаются в поясе пользователя
 - [ ] Менеджер инстансов: по умолчанию официальный `https://kitteeplus.nikiya.xyz`, можно добавить свой
 - [ ] Клиент читает `/config` и учитывает `require_email_verification` / `registration_enabled`.
 - [ ] Регистрация, вход, обработка `403 email_not_verified`.

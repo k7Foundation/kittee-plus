@@ -102,7 +102,7 @@ func (s *server) handleMCPBots(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		rows, err := s.pool.Query(r.Context(), `
-			SELECT id, login, bot_kind, created_at
+			SELECT id, ltrim(username, '@'), bot_kind, created_at
 			FROM users WHERE is_bot = true AND bot_owner_id = $1 ORDER BY id DESC`, ownerID)
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "internal", "could not load bots")
@@ -165,8 +165,8 @@ func (s *server) handleMCPBots(w http.ResponseWriter, r *http.Request) {
 		var botID int64
 		var createdAt time.Time
 		err = tx.QueryRow(ctx, `
-			INSERT INTO users (login, displayusername, email_verified, is_bot, bot_kind, bot_owner_id)
-			VALUES ($1, $2, true, true, $3, $4)
+			INSERT INTO users (username, displayusername, email_verified, is_bot, bot_kind, bot_owner_id)
+			VALUES ('@' || $1, $2, true, true, $3, $4)
 			RETURNING id, created_at`, username, display, kind, ownerID).
 			Scan(&botID, &createdAt)
 		if err != nil {
@@ -220,7 +220,7 @@ func (s *server) handleReports(w http.ResponseWriter, r *http.Request) {
 		var isAdmin bool
 		_ = s.pool.QueryRow(r.Context(), `SELECT COALESCE(is_admin,false) FROM advcusers WHERE user_id=$1`, userID).Scan(&isAdmin)
 		query := `
-			SELECT r.id, r.reporter_id, u.login, r.target_type, r.target_id, r.reason, r.details, r.status, r.created_at
+			SELECT r.id, r.reporter_id, ltrim(u.username, '@'), r.target_type, r.target_id, r.reason, r.details, r.status, r.created_at
 			FROM reports r JOIN users u ON u.id = r.reporter_id`
 		args := []any{}
 		if !isAdmin {

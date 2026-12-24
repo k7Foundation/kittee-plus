@@ -44,11 +44,10 @@ m3e-avatar, m3e-badge, m3e-icon, m3e-divider, m3e-callout, m3e-loading-indicator
 m3e-avatar.avatar {
   --m3e-avatar-size: 40px;
   --m3e-avatar-shape: 50%;
-  --m3e-avatar-color: transparent;
-  --m3e-avatar-label-color: #fff;
+  --m3e-avatar-color: #34406e;
+  --m3e-avatar-label-color: #eef2ff;
   border-radius: 50%;
   overflow: hidden;
-  background: linear-gradient(135deg, #7c8cff, #ff6ea8);
   font-weight: 700;
 }
 m3e-button { --m3e-button-shape-round: 28px; }

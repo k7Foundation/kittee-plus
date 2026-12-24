@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"golang.org/x/crypto/bcrypt"
 	"log"
 	"net/http"
 	"net/mail"
@@ -82,21 +83,24 @@ func hashToken(token string) string {
 }
 
 func hashPassword(password string, iterations int) (string, error) {
-	salt := make([]byte, 16)
-	if _, err := rand.Read(salt); err != nil {
-		return "", err
-	}
-	key, err := pbkdf2.Key(sha256.New, password, salt, iterations, 32)
+	_ = iterations
+	// bcrypt хранит случайную соль вместе с хэшем ($2a$10$...).
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("pbkdf2_sha256$%d$%s$%s",
-		iterations,
-		base64.RawStdEncoding.EncodeToString(salt),
-		base64.RawStdEncoding.EncodeToString(key)), nil
+	return string(hash), nil
 }
 
 func verifyPassword(stored, password string) bool {
+	// kittee.users: bcrypt-хэш со солью ($2a/$2b/$2y).
+	if strings.HasPrefix(stored, "$2") {
+		if strings.HasPrefix(stored, "$2y$") {
+			stored = "$2a$" + stored[4:]
+		}
+		return bcrypt.CompareHashAndPassword([]byte(stored), []byte(password)) == nil
+	}
+	// Совместимость с legacy PBKDF2 из старой Kittee Plus.
 	parts := strings.Split(stored, "$")
 	if len(parts) != 4 || parts[0] != "pbkdf2_sha256" {
 		return false
@@ -175,8 +179,8 @@ func (s *server) handleRegister(w http.ResponseWriter, r *http.Request) {
 
 	var userID int64
 	err = s.pool.QueryRow(r.Context(), `
-		INSERT INTO users (email, login, password_hash, verification_token, verification_sent_at)
-		VALUES ($1, $2, $3, $4, now())
+		INSERT INTO users (email, username, displayusername, password, verification_token, verification_sent_at)
+		VALUES ($1, '@' || $2, $2, $3, $4, now())
 		RETURNING id`,
 		req.Email, req.Login, passwordHash, token).Scan(&userID)
 	if err != nil {
@@ -208,8 +212,12 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
 		return
 	}
-	identifier := strings.ToLower(strings.TrimSpace(req.Identifier))
-	if identifier == "" || req.Password == "" {
+	identifier := strings.TrimSpace(req.Identifier)
+	if !strings.HasPrefix(identifier, "@") {
+		identifier = "@" + identifier
+	}
+	identifier = strings.ToLower(identifier)
+	if identifier == "@" || req.Password == "" {
 		jsonErr(w, http.StatusBadRequest, "bad_request", "identifier and password are required")
 		return
 	}
@@ -221,12 +229,12 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var email, login string
 	var avatarURL, bannedReason *string
 	err := s.pool.QueryRow(r.Context(), `
-		SELECT u.id, COALESCE(u.password_hash, ''), u.email_verified, COALESCE(u.email, ''), u.login, u.avatar_url,
+		SELECT u.id, COALESCE(u.password, ''), u.email_verified, COALESCE(u.email, ''), ltrim(u.username, '@'), u.avatar_url,
 		       COALESCE(a.is_banned, false), a.banned_reason, `+s.kvExpr("u")+`
 		FROM users u
 		LEFT JOIN advcusers a ON a.user_id = u.id
-		WHERE (u.login = $1 OR u.email = $2) AND COALESCE(u.is_bot, false) = false
-		ORDER BY u.id LIMIT 1`, identifier, identifier).
+		WHERE (lower(u.username) = $1 OR lower(u.email) = $2) AND COALESCE(u.is_bot, false) = false
+		ORDER BY u.id LIMIT 1`, identifier, strings.ToLower(strings.TrimSpace(req.Identifier))).
 		Scan(&userID, &passwordHash, &emailVerified, &email, &login, &avatarURL, &banned, &bannedReason, &_kv)
 	if errors.Is(err, pgx.ErrNoRows) {
 		jsonErr(w, http.StatusUnauthorized, "invalid_credentials", "invalid login or password")
@@ -289,7 +297,7 @@ func (s *server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	tag, err := s.pool.Exec(r.Context(), `
 		UPDATE users
-		SET email_verified = true, verification_token = NULL, verification_sent_at = NULL
+		SET email_verified = true, verified = true, verification_token = NULL, verification_sent_at = NULL
 		WHERE verification_token = $1 AND email_verified = false`, token)
 	if err != nil {
 		log.Printf("verify update: %v", err)
@@ -501,7 +509,7 @@ func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 	var admin, moder, verifica, maxed, kitteeAccount, advancedBanner bool
 	var banner, avatarURL *string
 	err := s.pool.QueryRow(r.Context(), `
-		SELECT COALESCE(u.email, ''), u.login, u.email_verified, u.avatar_url, COALESCE(u.is_bot, false), u.bot_kind,
+		SELECT COALESCE(u.email, ''), ltrim(u.username, '@'), u.email_verified, u.avatar_url, COALESCE(u.is_bot, false), u.bot_kind,
 		       COALESCE(a.is_admin, false), COALESCE(a.is_moder, false),
 		       COALESCE(a.verifica, false), COALESCE(a.maxed_verifica, false),
 		       COALESCE(a.kittee_account, false), COALESCE(a.have_advanced_banner, false),

@@ -12,6 +12,13 @@ import { M3eTheme } from '@m3e/react/theme'
 
 const GITHUB = 'https://github.com/k7Foundation/kittee-plus'
 
+function formatLocal(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return iso
+  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(d)
+}
+
 function displayName(u) {
   return (u.name || u.displayusername || '').trim() || u.username || '@' + (u.login || '')
 }
@@ -40,7 +47,6 @@ export default function App() {
               <img className="logo" src="/assets/TextLogo.png" alt="Kittee Plus" />
               <M3eBadge size="small" className="version-badge">API V1 · OPEN SOURCE</M3eBadge>
             </div>
-            <h1>Kittee <span>Plus</span></h1>
             <p className="lead">
               Социальная платформа для телефона: лента и умные рекомендации, чаты с серверным
               шифрованием, настройки приватности, уведомления и MCP-сервер для нейросетей.
@@ -118,7 +124,7 @@ export default function App() {
 
         <footer className="foot">
           <span>Kittee Plus · публичная страница инстанса</span>
-          {stats?.updated && <span>Обновлено: {stats.updated}</span>}
+          {stats?.updated && <span>Обновлено: {formatLocal(stats.updated)}</span>}
         </footer>
       </div>
     </M3eTheme>

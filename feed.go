@@ -107,7 +107,7 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 
 	rows, err = s.pool.Query(r.Context(), `
 		SELECT p.id, p.body, p.created_at, p.ai_generated,
-		       u.id, u.login, u.displayusername, u.avatar_url,
+		       u.id, ltrim(u.username, '@'), u.displayusername, u.avatar_url,
 		       COALESCE(a.is_admin, false), COALESCE(a.is_moder, false),
 		       COALESCE(a.verifica, false), COALESCE(a.maxed_verifica, false),
 		       COALESCE(a.kittee_account, false),
@@ -255,7 +255,7 @@ func (s *server) handleLike(w http.ResponseWriter, r *http.Request) {
 		if result.RowsAffected() > 0 {
 			_ = s.adjustInterests(r.Context(), userID, body, 1)
 			var actorLogin string
-			_ = s.pool.QueryRow(r.Context(), `SELECT login FROM users WHERE id = $1`, userID).Scan(&actorLogin)
+			_ = s.pool.QueryRow(r.Context(), `SELECT ltrim(username, '@') FROM users WHERE id = $1`, userID).Scan(&actorLogin)
 			template := "like_post"
 			if imageCount > 0 {
 				template = "like_photos"

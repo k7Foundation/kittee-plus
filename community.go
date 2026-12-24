@@ -46,7 +46,7 @@ func (s *server) handleProfile(w http.ResponseWriter, r *http.Request) {
 	var p profileResponse
 	var admin, moder, verifica, maxed, account bool
 	err := s.pool.QueryRow(r.Context(), `
-		SELECT u.id, u.login, COALESCE(u.email, ''), u.displayusername, u.avatar_url, u.banner_url, u.created_at,
+		SELECT u.id, ltrim(u.username, '@'), COALESCE(u.email, ''), u.displayusername, u.avatar_url, u.banner_url, u.created_at,
 		       COALESCE(a.is_admin,false), COALESCE(a.is_moder,false), COALESCE(a.verifica,false),
 		       COALESCE(a.maxed_verifica,false), COALESCE(a.kittee_account,false),
 		       (SELECT count(*) FROM followers f WHERE f.followed_id = u.id),
@@ -133,7 +133,7 @@ func (s *server) handleFollow(w http.ResponseWriter, r *http.Request) {
 	}
 	if notifyFollow {
 		var actorLogin string
-		_ = s.pool.QueryRow(r.Context(), `SELECT login FROM users WHERE id = $1`, viewerID).Scan(&actorLogin)
+		_ = s.pool.QueryRow(r.Context(), `SELECT ltrim(username, '@') FROM users WHERE id = $1`, viewerID).Scan(&actorLogin)
 		s.SendNotification(r.Context(), targetID, viewerID, "follow", "follow_user", nil, nil,
 			map[string]string{"actor": "@" + actorLogin})
 	}
@@ -198,7 +198,7 @@ func (s *server) handleComments(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var actorLogin string
-		_ = s.pool.QueryRow(r.Context(), `SELECT login FROM users WHERE id = $1`, userID).Scan(&actorLogin)
+		_ = s.pool.QueryRow(r.Context(), `SELECT ltrim(username, '@') FROM users WHERE id = $1`, userID).Scan(&actorLogin)
 		preview := strings.TrimSpace(req.Body)
 		if r := []rune(preview); len(r) > 80 {
 			preview = string(r[:80]) + "…"
@@ -210,7 +210,7 @@ func (s *server) handleComments(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT c.id, c.post_id, c.body, c.created_at, u.id, u.login, u.avatar_url
+		SELECT c.id, c.post_id, c.body, c.created_at, u.id, ltrim(u.username, '@'), u.avatar_url
 		FROM comments c JOIN users u ON u.id = c.user_id
 		WHERE c.post_id = $1 ORDER BY c.created_at ASC`, postID)
 	if err != nil {
@@ -489,7 +489,7 @@ func (s *server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT m.id, m.body, m.created_at, u.id, u.login, u.avatar_url
+		SELECT m.id, m.body, m.created_at, u.id, ltrim(u.username, '@'), u.avatar_url
 		FROM messages m JOIN users u ON u.id=m.sender_id
 		WHERE m.conversation_id=$1 ORDER BY m.created_at DESC LIMIT 50`, chatID)
 	if err != nil {
@@ -564,7 +564,7 @@ func (s *server) handleFriends(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT u.id, u.login, u.avatar_url, f.status,
+		SELECT u.id, ltrim(u.username, '@'), u.avatar_url, f.status,
 		       CASE WHEN f.user_id=$1 THEN 'outgoing' ELSE 'incoming' END AS direction
 		FROM friendships f JOIN users u ON u.id = CASE WHEN f.user_id=$1 THEN f.friend_id ELSE f.user_id END
 		WHERE f.user_id=$1 OR f.friend_id=$1 ORDER BY f.created_at DESC`, userID)
