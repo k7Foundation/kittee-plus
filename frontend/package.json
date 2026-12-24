@@ -1,0 +1,24 @@
+{
+  "name": "kitteeplus-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0"
+  },
+  "dependencies": {
+    "@lit/react": "^1.0.8",
+    "@m3e/react": "^2.13.5",
+    "@m3e/web": "^2.13.5",
+    "lit": "^3.3.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@m3e/mcp": "^2.13.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^6.0.5"
+  }
+}

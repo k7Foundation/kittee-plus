@@ -1,0 +1,274 @@
+package main
+
+import (
+	"context"
+	"encoding/xml"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// PublicConfig is the Kittee Plus configuration exposed via GET /config.
+type PublicConfig struct {
+	Service                    string `json:"service"`
+	RegistrationEnabled        bool   `json:"registration_enabled"`
+	RequireEmailVerification   bool   `json:"require_email_verification"`
+	RegistrationDisabledReason string `json:"registration_disabled_reason"`
+}
+
+// Config holds the settings loaded from variba.plist.
+type Config struct {
+	DBHost     string
+	DBPort     string
+	DBUser     string
+	DBPassword string
+	DBName     string
+	DBSSLMode  string
+
+	Port       string
+	AppBaseURL string
+	VerifyURL  string
+
+	PBKDF2Iterations int
+
+	RegistrationEnabled        bool   `json:"registration_enabled"`
+	RequireEmailVerification   bool   `json:"require_email_verification"`
+	RegistrationDisabledReason string `json:"registration_disabled_reason"`
+
+	SMTP SMTPConfig
+}
+
+// loadPlist reads the simple XML plist config into cfg.
+func loadPlist(path string, cfg *Config) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	decoder := xml.NewDecoder(f)
+	var key string
+	for {
+		tok, err := decoder.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		start, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		switch start.Name.Local {
+		case "key":
+			var k string
+			if err := decoder.DecodeElement(&k, &start); err != nil {
+				return err
+			}
+			key = strings.TrimSpace(k)
+		case "true", "false":
+			value := start.Name.Local == "true"
+			switch key {
+			case "RegistrationEnabled":
+				cfg.RegistrationEnabled = value
+			case "RequireEmailVerification":
+				cfg.RequireEmailVerification = value
+			}
+			key = ""
+		case "string":
+			var s string
+			if err := decoder.DecodeElement(&s, &start); err != nil {
+				return err
+			}
+			switch key {
+			case "DBHost":
+				cfg.DBHost = s
+			case "DBPort":
+				cfg.DBPort = s
+			case "DBUser":
+				cfg.DBUser = s
+			case "DBPassword":
+				cfg.DBPassword = s
+			case "DBName":
+				cfg.DBName = s
+			case "DBSSLMode":
+				cfg.DBSSLMode = s
+			case "Port":
+				cfg.Port = s
+			case "AppBaseURL":
+				cfg.AppBaseURL = s
+			case "VerifyURL":
+				cfg.VerifyURL = s
+			case "SMTPHost":
+				cfg.SMTP.Host = s
+			case "SMTPPort":
+				cfg.SMTP.Port = s
+			case "SMTPUser":
+				cfg.SMTP.User = s
+			case "SMTPPass":
+				cfg.SMTP.Pass = s
+			case "SMTPFromName":
+				cfg.SMTP.FromName = s
+			case "SMTPFromEmail":
+				cfg.SMTP.FromEmail = s
+			case "RegistrationDisabledReason":
+				cfg.RegistrationDisabledReason = s
+			}
+			key = ""
+		case "integer":
+			var raw string
+			if err := decoder.DecodeElement(&raw, &start); err != nil {
+				return err
+			}
+			if n, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && key == "PBKDF2Iterations" {
+				cfg.PBKDF2Iterations = n
+			}
+			key = ""
+		}
+	}
+	return nil
+}
+
+const maxRequestBody = 1 << 20 // 1 MiB
+
+// withAPIGuards limits request size and gives every handler a bounded context.
+func withAPIGuards(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		r = r.WithContext(ctx)
+		if r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func main() {
+	var cfg Config
+	if err := loadPlist("variba.plist", &cfg); err != nil {
+		log.Fatalf("loadPlist: %v", err)
+	}
+
+	if cfg.DBPort == "" {
+		cfg.DBPort = "5432"
+	}
+	if cfg.DBSSLMode == "" {
+		cfg.DBSSLMode = "disable"
+	}
+	if cfg.AppBaseURL == "" {
+		cfg.AppBaseURL = "https://kitteeplus.nikiya.xyz"
+	}
+	if cfg.VerifyURL == "" {
+		cfg.VerifyURL = cfg.AppBaseURL + "/app/verify"
+	}
+	if cfg.Port == "" {
+		cfg.Port = "8494"
+	}
+	if cfg.PBKDF2Iterations == 0 {
+		cfg.PBKDF2Iterations = 60_000
+	}
+	if cfg.SMTP.Port == "" {
+		cfg.SMTP.Port = "587"
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pool, err := newPool(ctx, &cfg)
+	if err != nil {
+		log.Fatalf("database: %v", err)
+	}
+	defer pool.Close()
+
+	s := &server{pool: pool, cfg: &cfg}
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		if err := pool.Ping(r.Context()); err != nil {
+			log.Printf("health db ping: %v", err)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "db_unavailable"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	writeConfig := func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, PublicConfig{
+			Service:                    "kitteeplus",
+			RegistrationEnabled:        cfg.RegistrationEnabled,
+			RequireEmailVerification:   cfg.RequireEmailVerification,
+			RegistrationDisabledReason: cfg.RegistrationDisabledReason,
+		})
+	}
+	mux.HandleFunc("/config", writeConfig)
+	mux.HandleFunc("/api/config", writeConfig)
+
+	mux.HandleFunc("/api/register", s.handleRegister)
+	mux.HandleFunc("/api/login", s.handleLogin)
+	mux.HandleFunc("/api/verify", s.handleVerifyEmail)
+	mux.HandleFunc("/api/resend-verification", s.handleResendVerification)
+	mux.HandleFunc("/api/me", s.withAuth(s.handleMe))
+	mux.HandleFunc("/api/posts", s.withAuth(s.handleCreatePost))
+	mux.HandleFunc("GET /api/feed", s.withAuth(s.handleFeed))
+	mux.HandleFunc("GET /api/feed/public", s.handleFeed)
+	mux.HandleFunc("POST /api/posts/{id}/like", s.withAuth(s.handleLike))
+	mux.HandleFunc("DELETE /api/posts/{id}/like", s.withAuth(s.handleLike))
+	mux.HandleFunc("POST /api/upload", s.withAuth(s.handleUpload))
+	mux.HandleFunc("POST /api/avatar", s.withAuth(s.handleAvatar))
+	mux.HandleFunc("POST /api/banner", s.withAuth(s.handleBanner))
+
+	mux.HandleFunc("GET /api/users/{id}/profile", s.withAuth(s.handleProfile))
+	mux.HandleFunc("GET /api/users/{id}/posts", s.withAuth(s.handleUserPosts))
+	mux.HandleFunc("POST /api/users/{id}/follow", s.withAuth(s.handleFollow))
+	mux.HandleFunc("DELETE /api/users/{id}/follow", s.withAuth(s.handleFollow))
+
+	mux.HandleFunc("GET /api/posts/{id}/comments", s.withAuth(s.handleComments))
+	mux.HandleFunc("POST /api/posts/{id}/comments", s.withAuth(s.handleComments))
+	mux.HandleFunc("DELETE /api/comments/{id}", s.withAuth(s.handleCommentDelete))
+
+	mux.HandleFunc("GET /api/groups", s.withAuth(s.handleGroups))
+	mux.HandleFunc("POST /api/groups", s.withAuth(s.handleGroups))
+	mux.HandleFunc("POST /api/groups/{id}/join", s.withAuth(s.handleGroupJoin))
+
+	mux.HandleFunc("GET /api/chats", s.withAuth(s.handleChats))
+	mux.HandleFunc("POST /api/chats", s.withAuth(s.handleChats))
+	mux.HandleFunc("POST /api/chats/request", s.withAuth(s.handleChats))
+	mux.HandleFunc("POST /api/chats/group", s.withAuth(s.handleChats))
+	mux.HandleFunc("GET /api/chats/{id}/messages", s.withAuth(s.handleMessages))
+	mux.HandleFunc("POST /api/chats/{id}/messages", s.withAuth(s.handleMessages))
+
+	mux.HandleFunc("GET /api/friends", s.withAuth(s.handleFriends))
+	mux.HandleFunc("POST /api/friends", s.withAuth(s.handleFriends))
+
+	port := cfg.Port
+	addr := ":" + port
+	httpServer := &http.Server{
+		Addr:              addr,
+		Handler:           withAPIGuards(mux),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	go func() {
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+		<-sigCh
+		log.Println("shutting down...")
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer shutdownCancel()
+		_ = httpServer.Shutdown(shutdownCtx)
+	}()
+
+	log.Printf("kitteeplusapi listening on %s", addr)
+	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Fatal(err)
+	}
+}

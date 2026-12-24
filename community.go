@@ -1,0 +1,492 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+func pathID(r *http.Request, name string) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
+	return id, err == nil && id > 0
+}
+
+type profileResponse struct {
+	ID          int64     `json:"id"`
+	Login       string    `json:"login"`
+	Email       string    `json:"email"`
+	DisplayName *string   `json:"display_username"`
+	AvatarURL   *string   `json:"avatar_url"`
+	BannerURL   *string   `json:"banner_url"`
+	Badges      []string  `json:"badges"`
+	Followers   int64     `json:"followers"`
+	Following   int64     `json:"following"`
+	Posts       int64     `json:"posts"`
+	IsFollowing bool      `json:"is_following"`
+	IsSelf      bool      `json:"is_self"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+func (s *server) handleProfile(w http.ResponseWriter, r *http.Request) {
+	viewerID := r.Context().Value(userIDKey).(int64)
+	targetID, ok := pathID(r, "id")
+	if !ok {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid user id")
+		return
+	}
+	var p profileResponse
+	var admin, moder, verifica, maxed, account bool
+	err := s.pool.QueryRow(r.Context(), `
+		SELECT u.id, u.login, u.email, u.displayusername, u.avatar_url, u.banner_url, u.created_at,
+		       COALESCE(a.is_admin,false), COALESCE(a.is_moder,false), COALESCE(a.verifica,false),
+		       COALESCE(a.maxed_verifica,false), COALESCE(a.kittee_account,false),
+		       (SELECT count(*) FROM followers f WHERE f.followed_id = u.id),
+		       (SELECT count(*) FROM followers f WHERE f.follower_id = u.id),
+		       (SELECT count(*) FROM posts p WHERE p.user_id = u.id),
+		       EXISTS (SELECT 1 FROM followers f WHERE f.follower_id = $2 AND f.followed_id = u.id)
+		FROM users u LEFT JOIN advcusers a ON a.user_id = u.id WHERE u.id = $1`,
+		targetID, viewerID).
+		Scan(&p.ID, &p.Login, &p.Email, &p.DisplayName, &p.AvatarURL, &p.BannerURL, &p.CreatedAt,
+			&admin, &moder, &verifica, &maxed, &account,
+			&p.Followers, &p.Following, &p.Posts, &p.IsFollowing)
+	if errors.Is(err, pgx.ErrNoRows) {
+		jsonErr(w, http.StatusNotFound, "not_found", "user not found")
+		return
+	}
+	if err != nil {
+		log.Printf("profile query: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not load profile")
+		return
+	}
+	p.Badges = badgePaths(admin, moder, verifica, maxed, account)
+	p.IsSelf = viewerID == targetID
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (s *server) handleUserPosts(w http.ResponseWriter, r *http.Request) {
+	viewerID := r.Context().Value(userIDKey).(int64)
+	targetID, ok := pathID(r, "id")
+	if !ok {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid user id")
+		return
+	}
+	rows, err := s.pool.Query(r.Context(), `
+		SELECT p.id, p.body, p.created_at,
+		       (SELECT count(*) FROM post_likes l WHERE l.post_id=p.id),
+		       (SELECT count(*) FROM comments c WHERE c.post_id=p.id)
+		FROM posts p WHERE p.user_id=$1 ORDER BY p.created_at DESC LIMIT 50`, targetID)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not load posts")
+		return
+	}
+	defer rows.Close()
+	items := []map[string]any{}
+	for rows.Next() {
+		var id, likes, comments int64
+		var body string
+		var created time.Time
+		if rows.Scan(&id, &body, &created, &likes, &comments) == nil {
+			items = append(items, map[string]any{
+				"id": id, "body": body, "created_at": created, "likes": likes, "comments": comments,
+			})
+		}
+	}
+	_ = viewerID
+	writeJSON(w, http.StatusOK, map[string]any{"posts": items})
+}
+
+func (s *server) handleFollow(w http.ResponseWriter, r *http.Request) {
+	viewerID := r.Context().Value(userIDKey).(int64)
+	targetID, ok := pathID(r, "id")
+	if !ok || targetID == viewerID {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid user id")
+		return
+	}
+	var err error
+	if r.Method == http.MethodDelete {
+		_, err = s.pool.Exec(r.Context(), `DELETE FROM followers WHERE follower_id=$1 AND followed_id=$2`, viewerID, targetID)
+	} else {
+		_, err = s.pool.Exec(r.Context(), `
+			INSERT INTO followers (follower_id, followed_id) VALUES ($1, $2)
+			ON CONFLICT (follower_id, followed_id) DO NOTHING`, viewerID, targetID)
+	}
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not update follow")
+		return
+	}
+	var followers int64
+	_ = s.pool.QueryRow(r.Context(), `SELECT count(*) FROM followers WHERE followed_id=$1`, targetID).Scan(&followers)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "followers": followers})
+}
+
+type commentItem struct {
+	ID        int64     `json:"id"`
+	PostID    int64     `json:"post_id"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"created_at"`
+	Author    struct {
+		ID        int64   `json:"id"`
+		Login     string  `json:"login"`
+		AvatarURL *string `json:"avatar_url"`
+	} `json:"author"`
+}
+
+func (s *server) handleComments(w http.ResponseWriter, r *http.Request) {
+	postID, ok := pathID(r, "id")
+	if !ok {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid post id")
+		return
+	}
+	if r.Method == http.MethodPost {
+		userID := r.Context().Value(userIDKey).(int64)
+		var req struct {
+			Body string `json:"body"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Body) == "" {
+			jsonErr(w, http.StatusBadRequest, "bad_request", "body is required")
+			return
+		}
+		_, err := s.pool.Exec(r.Context(), `INSERT INTO comments (post_id, user_id, body) VALUES ($1,$2,$3)`, postID, userID, strings.TrimSpace(req.Body))
+		if err != nil {
+			jsonErr(w, http.StatusInternalServerError, "internal", "could not add comment")
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]string{"status": "ok"})
+		return
+	}
+
+	rows, err := s.pool.Query(r.Context(), `
+		SELECT c.id, c.post_id, c.body, c.created_at, u.id, u.login, u.avatar_url
+		FROM comments c JOIN users u ON u.id = c.user_id
+		WHERE c.post_id = $1 ORDER BY c.created_at ASC`, postID)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not load comments")
+		return
+	}
+	defer rows.Close()
+	items := []commentItem{}
+	for rows.Next() {
+		var item commentItem
+		if rows.Scan(&item.ID, &item.PostID, &item.Body, &item.CreatedAt,
+			&item.Author.ID, &item.Author.Login, &item.Author.AvatarURL) == nil {
+			items = append(items, item)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"comments": items})
+}
+
+func (s *server) handleCommentDelete(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(userIDKey).(int64)
+	id, ok := pathID(r, "id")
+	if !ok {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid comment id")
+		return
+	}
+	tag, err := s.pool.Exec(r.Context(), `DELETE FROM comments WHERE id=$1 AND user_id=$2`, id, userID)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not delete comment")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		jsonErr(w, http.StatusForbidden, "forbidden", "not your comment")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+type groupItem struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	BannerURL   string `json:"banner_url"`
+	Members     int64  `json:"members"`
+	Joined      bool   `json:"joined"`
+}
+
+func (s *server) handleGroups(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(userIDKey).(int64)
+	if r.Method == http.MethodPost {
+		var req struct{ Name, Description string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+			jsonErr(w, http.StatusBadRequest, "bad_request", "name is required")
+			return
+		}
+		var id int64
+		err := s.pool.QueryRow(r.Context(), `
+			INSERT INTO conversations (type, name, description, created_by)
+			VALUES ('group', $1, $2, $3) RETURNING id`, strings.TrimSpace(req.Name), req.Description, userID).Scan(&id)
+		if err != nil {
+			jsonErr(w, http.StatusInternalServerError, "internal", "could not create group")
+			return
+		}
+		_, _ = s.pool.Exec(r.Context(), `
+			INSERT INTO conversation_members (conversation_id, user_id, role) VALUES ($1,$2,'owner')`, id, userID)
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "status": "ok"})
+		return
+	}
+
+	rows, err := s.pool.Query(r.Context(), `
+		SELECT c.id, c.name, COALESCE(c.description,''), c.banner_url,
+		       (SELECT count(*) FROM conversation_members m WHERE m.conversation_id=c.id),
+		       EXISTS (SELECT 1 FROM conversation_members m WHERE m.conversation_id=c.id AND m.user_id=$1)
+		FROM conversations c WHERE c.type='group' ORDER BY c.created_at DESC`, userID)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not load groups")
+		return
+	}
+	defer rows.Close()
+	items := []groupItem{}
+	for rows.Next() {
+		var item groupItem
+		if rows.Scan(&item.ID, &item.Name, &item.Description, &item.BannerURL, &item.Members, &item.Joined) == nil {
+			items = append(items, item)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"groups": items})
+}
+
+func (s *server) handleGroupJoin(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(userIDKey).(int64)
+	id, ok := pathID(r, "id")
+	if !ok {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid group id")
+		return
+	}
+	_, err := s.pool.Exec(r.Context(), `
+		INSERT INTO conversation_members (conversation_id, user_id) VALUES ($1,$2)
+		ON CONFLICT (conversation_id, user_id) DO NOTHING`, id, userID)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not join group")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *server) handleChats(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(userIDKey).(int64)
+	if r.Method == http.MethodPost {
+		var req struct {
+			Type      string  `json:"type"`
+			UserID    int64   `json:"user_id"`
+			Name      string  `json:"name"`
+			MemberIDs []int64 `json:"member_ids"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+			return
+		}
+		switch req.Type {
+		case "request":
+			if req.UserID == 0 || req.UserID == userID {
+				jsonErr(w, http.StatusBadRequest, "bad_request", "invalid user")
+				return
+			}
+			var id int64
+			err := s.pool.QueryRow(r.Context(), `
+				INSERT INTO conversations (type, created_by, status) VALUES ('direct',$1,'pending') RETURNING id`, userID).Scan(&id)
+			if err == nil {
+				_, _ = s.pool.Exec(r.Context(), `INSERT INTO conversation_members (conversation_id,user_id) VALUES ($1,$2),($1,$3)`, id, userID, req.UserID)
+			}
+			if err != nil {
+				jsonErr(w, http.StatusInternalServerError, "internal", "could not create chat request")
+				return
+			}
+			writeJSON(w, http.StatusCreated, map[string]any{"id": id, "status": "pending"})
+			return
+		case "group":
+			if strings.TrimSpace(req.Name) == "" {
+				jsonErr(w, http.StatusBadRequest, "bad_request", "name is required")
+				return
+			}
+			var id int64
+			err := s.pool.QueryRow(r.Context(), `
+				INSERT INTO conversations (type,name,created_by) VALUES ('group',$1,$2) RETURNING id`,
+				strings.TrimSpace(req.Name), userID).Scan(&id)
+			if err != nil {
+				jsonErr(w, http.StatusInternalServerError, "internal", "could not create chat")
+				return
+			}
+			_, _ = s.pool.Exec(r.Context(), `INSERT INTO conversation_members (conversation_id,user_id,role) VALUES ($1,$2,'owner')`, id, userID)
+			for _, member := range req.MemberIDs {
+				if member != userID {
+					_, _ = s.pool.Exec(r.Context(), `INSERT INTO conversation_members (conversation_id,user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, id, member)
+				}
+			}
+			writeJSON(w, http.StatusCreated, map[string]any{"id": id, "status": "ok"})
+			return
+		default:
+			if req.UserID == 0 || req.UserID == userID {
+				jsonErr(w, http.StatusBadRequest, "bad_request", "invalid user")
+				return
+			}
+			var friends bool
+			_ = s.pool.QueryRow(r.Context(), `
+				SELECT EXISTS (SELECT 1 FROM friendships WHERE status='accepted' AND
+				  ((user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1)))`, userID, req.UserID).Scan(&friends)
+			if !friends {
+				jsonErr(w, http.StatusForbidden, "not_friends", "нужно быть друзьями или отправить заявку на чат")
+				return
+			}
+			var id int64
+			err := s.pool.QueryRow(r.Context(), `
+				SELECT c.id FROM conversations c
+				JOIN conversation_members m1 ON m1.conversation_id=c.id AND m1.user_id=$1
+				JOIN conversation_members m2 ON m2.conversation_id=c.id AND m2.user_id=$2
+				WHERE c.type='direct' LIMIT 1`, userID, req.UserID).Scan(&id)
+			if errors.Is(err, pgx.ErrNoRows) {
+				err = s.pool.QueryRow(r.Context(), `
+					INSERT INTO conversations (type, created_by) VALUES ('direct',$1) RETURNING id`, userID).Scan(&id)
+				if err == nil {
+					_, _ = s.pool.Exec(r.Context(), `INSERT INTO conversation_members (conversation_id,user_id) VALUES ($1,$2),($1,$3)`, id, userID, req.UserID)
+				}
+			}
+			if err != nil {
+				jsonErr(w, http.StatusInternalServerError, "internal", "could not open chat")
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"id": id, "status": "ok"})
+			return
+		}
+	}
+
+	rows, err := s.pool.Query(r.Context(), `
+		SELECT c.id, c.type, COALESCE(c.name,''), c.banner_url, c.status,
+		       (SELECT body FROM messages m WHERE m.conversation_id=c.id ORDER BY m.created_at DESC LIMIT 1),
+		       (SELECT created_at FROM messages m WHERE m.conversation_id=c.id ORDER BY m.created_at DESC LIMIT 1)
+		FROM conversations c JOIN conversation_members cm ON cm.conversation_id=c.id
+		WHERE cm.user_id=$1 ORDER BY c.created_at DESC`, userID)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not load chats")
+		return
+	}
+	defer rows.Close()
+	items := []map[string]any{}
+	for rows.Next() {
+		var id int64
+		var typ, name, banner, status string
+		var lastBody *string
+		var lastAt *time.Time
+		if rows.Scan(&id, &typ, &name, &banner, &status, &lastBody, &lastAt) == nil {
+			items = append(items, map[string]any{
+				"id": id, "type": typ, "name": name, "banner_url": banner,
+				"status": status, "last_message": lastBody, "last_at": lastAt,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"chats": items})
+}
+
+func (s *server) handleMessages(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(userIDKey).(int64)
+	chatID, ok := pathID(r, "id")
+	if !ok {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid chat id")
+		return
+	}
+	var member bool
+	_ = s.pool.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM conversation_members WHERE conversation_id=$1 AND user_id=$2)`, chatID, userID).Scan(&member)
+	if !member {
+		jsonErr(w, http.StatusForbidden, "forbidden", "not a member")
+		return
+	}
+
+	if r.Method == http.MethodPost {
+		var req struct {
+			Body string `json:"body"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Body) == "" {
+			jsonErr(w, http.StatusBadRequest, "bad_request", "body is required")
+			return
+		}
+		_, err := s.pool.Exec(r.Context(), `INSERT INTO messages (conversation_id,sender_id,body) VALUES ($1,$2,$3)`, chatID, userID, strings.TrimSpace(req.Body))
+		if err != nil {
+			jsonErr(w, http.StatusInternalServerError, "internal", "could not send message")
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]string{"status": "ok"})
+		return
+	}
+
+	rows, err := s.pool.Query(r.Context(), `
+		SELECT m.id, m.body, m.created_at, u.id, u.login, u.avatar_url
+		FROM messages m JOIN users u ON u.id=m.sender_id
+		WHERE m.conversation_id=$1 ORDER BY m.created_at DESC LIMIT 50`, chatID)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not load messages")
+		return
+	}
+	defer rows.Close()
+	items := []map[string]any{}
+	for rows.Next() {
+		var id, senderID int64
+		var body string
+		var created time.Time
+		var login string
+		var avatar *string
+		if rows.Scan(&id, &body, &created, &senderID, &login, &avatar) == nil {
+			items = append(items, map[string]any{
+				"id": id, "body": body, "created_at": created,
+				"sender": map[string]any{"id": senderID, "login": login, "avatar_url": avatar},
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"messages": items})
+}
+
+func (s *server) handleFriends(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(userIDKey).(int64)
+	if r.Method == http.MethodPost {
+		var req struct {
+			UserID int64 `json:"user_id"`
+			Accept bool  `json:"accept"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.UserID == 0 || req.UserID == userID {
+			jsonErr(w, http.StatusBadRequest, "bad_request", "invalid user")
+			return
+		}
+		if req.Accept {
+			_, err := s.pool.Exec(r.Context(), `UPDATE friendships SET status='accepted' WHERE user_id=$1 AND friend_id=$2`, req.UserID, userID)
+			if err != nil {
+				jsonErr(w, http.StatusInternalServerError, "internal", "could not accept request")
+				return
+			}
+		} else {
+			_, err := s.pool.Exec(r.Context(), `
+				INSERT INTO friendships (user_id,friend_id) VALUES ($1,$2)
+				ON CONFLICT (user_id,friend_id) DO UPDATE SET status='pending'`, userID, req.UserID)
+			if err != nil {
+				jsonErr(w, http.StatusInternalServerError, "internal", "could not send request")
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
+
+	rows, err := s.pool.Query(r.Context(), `
+		SELECT u.id, u.login, u.avatar_url, f.status,
+		       CASE WHEN f.user_id=$1 THEN 'outgoing' ELSE 'incoming' END AS direction
+		FROM friendships f JOIN users u ON u.id = CASE WHEN f.user_id=$1 THEN f.friend_id ELSE f.user_id END
+		WHERE f.user_id=$1 OR f.friend_id=$1 ORDER BY f.created_at DESC`, userID)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not load friends")
+		return
+	}
+	defer rows.Close()
+	items := []map[string]any{}
+	for rows.Next() {
+		var id int64
+		var login, status, direction string
+		var avatar *string
+		if rows.Scan(&id, &login, &avatar, &status, &direction) == nil {
+			items = append(items, map[string]any{"id": id, "login": login, "avatar_url": avatar, "status": status, "direction": direction})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"friends": items})
+}

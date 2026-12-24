@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://apple.com">
+<plist version="1.0">
+<dict>
+    <key>DBHost</key>
+    <string>127.0.0.1</string>
+    <key>DBPort</key>
+    <string>8493</string>
+    <key>DBUser</key>
+    <string>postgres</string>
+    <key>DBPassword</key>
+    <string>CHANGE_ME</string>
+    <key>DBName</key>
+    <string>kitteeplusbeta</string>
+    <key>DBSSLMode</key>
+    <string>disable</string>
+    <key>Port</key>
+    <string>8494</string>
+    <key>AppBaseURL</key>
+    <string>https://kitteeplus.nikiya.xyz</string>
+    <key>VerifyURL</key>
+    <string>https://kitteeplus.nikiya.xyz/verify</string>
+    <key>PBKDF2Iterations</key>
+    <integer>60000</integer>
+    <key>SMTPHost</key>
+    <string>smtp-relay.brevo.com</string>
+    <key>SMTPPort</key>
+    <string>587</string>
+    <key>SMTPUser</key>
+    <string>c46b7f001@smtp-brevo.com</string>
+    <key>SMTPPass</key>
+    <string>CHANGE_ME</string>
+    <key>SMTPFromName</key>
+    <string>Kittee Plus</string>
+    <key>SMTPFromEmail</key>
+    <string>noreply@kitteeplus.nikiya.xyz</string>
+    <key>RegistrationEnabled</key>
+    <true/>
+    <key>RequireEmailVerification</key>
+    <true/>
+    <key>RegistrationDisabledReason</key>
+    <string></string>
+</dict>
+</plist>

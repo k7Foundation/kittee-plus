@@ -1,0 +1,492 @@
+package main
+
+import (
+	"context"
+	"crypto/pbkdf2"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"net/mail"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	sessionTTL     = 30 * 24 * time.Hour
+	resendCooldown = 60 * time.Second
+)
+
+// passwordIterations keeps hashing tunable so the CPU can be protected on a
+// small test instance. Existing hashes store their own iteration count.
+func passwordIterations(cfg *Config) int {
+	if cfg != nil && cfg.PBKDF2Iterations >= 1000 && cfg.PBKDF2Iterations <= 1_000_000 {
+		return cfg.PBKDF2Iterations
+	}
+	return 60_000
+}
+
+var loginRE = regexp.MustCompile(`^[A-Za-z0-9_]{3,32}$`)
+
+type contextKey string
+
+const userIDKey contextKey = "userID"
+
+type server struct {
+	pool *pgxpool.Pool
+	cfg  *Config
+}
+
+type apiError struct {
+	Error string `json:"error"`
+	Code  string `json:"code,omitempty"`
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func jsonErr(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, apiError{Error: message, Code: code})
+}
+
+func randomToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func hashPassword(password string, iterations int) (string, error) {
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	key, err := pbkdf2.Key(sha256.New, password, salt, iterations, 32)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("pbkdf2_sha256$%d$%s$%s",
+		iterations,
+		base64.RawStdEncoding.EncodeToString(salt),
+		base64.RawStdEncoding.EncodeToString(key)), nil
+}
+
+func verifyPassword(stored, password string) bool {
+	parts := strings.Split(stored, "$")
+	if len(parts) != 4 || parts[0] != "pbkdf2_sha256" {
+		return false
+	}
+	iterations := 0
+	if _, err := fmt.Sscanf(parts[1], "%d", &iterations); err != nil || iterations <= 0 {
+		return false
+	}
+	salt, err := base64.RawStdEncoding.DecodeString(parts[2])
+	if err != nil {
+		return false
+	}
+	want, err := base64.RawStdEncoding.DecodeString(parts[3])
+	if err != nil {
+		return false
+	}
+	got, err := pbkdf2.Key(sha256.New, password, salt, iterations, len(want))
+	if err != nil {
+		return false
+	}
+	return subtle.ConstantTimeCompare(got, want) == 1
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+type registerRequest struct {
+	Email    string `json:"email"`
+	Login    string `json:"login"`
+	Password string `json:"password"`
+}
+
+func (s *server) handleRegister(w http.ResponseWriter, r *http.Request) {
+	if !s.cfg.RegistrationEnabled {
+		reason := s.cfg.RegistrationDisabledReason
+		if reason == "" {
+			reason = "registration is disabled"
+		}
+		jsonErr(w, http.StatusForbidden, "registration_disabled", reason)
+		return
+	}
+
+	var req registerRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
+	req.Login = strings.TrimSpace(req.Login)
+
+	if addr, err := mail.ParseAddress(req.Email); err != nil || addr.Address != req.Email {
+		jsonErr(w, http.StatusBadRequest, "invalid_email", "invalid email address")
+		return
+	}
+	if !loginRE.MatchString(req.Login) {
+		jsonErr(w, http.StatusBadRequest, "invalid_login", "login must be 3-32 chars: letters, digits, underscore")
+		return
+	}
+	if len(req.Password) < 8 {
+		jsonErr(w, http.StatusBadRequest, "weak_password", "password must be at least 8 characters")
+		return
+	}
+
+	passwordHash, err := hashPassword(req.Password, passwordIterations(s.cfg))
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not hash password")
+		return
+	}
+	token, err := randomToken()
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not generate token")
+		return
+	}
+
+	var userID int64
+	err = s.pool.QueryRow(r.Context(), `
+		INSERT INTO users (email, login, password_hash, verification_token, verification_sent_at)
+		VALUES ($1, $2, $3, $4, now())
+		RETURNING id`,
+		req.Email, req.Login, passwordHash, token).Scan(&userID)
+	if err != nil {
+		if isUniqueViolation(err) {
+			jsonErr(w, http.StatusConflict, "conflict", "email or login already in use")
+			return
+		}
+		log.Printf("register insert: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not create user")
+		return
+	}
+
+	sendVerificationMailAsync(s.cfg.SMTP, s.cfg.VerifyURL, req.Email, token)
+
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"status":  "ok",
+		"user_id": userID,
+	})
+}
+
+type loginRequest struct {
+	Identifier string `json:"identifier"`
+	Password   string `json:"password"`
+}
+
+func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	var req loginRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	identifier := strings.ToLower(strings.TrimSpace(req.Identifier))
+	if identifier == "" || req.Password == "" {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "identifier and password are required")
+		return
+	}
+
+	var userID int64
+	var passwordHash string
+	var emailVerified, banned bool
+	var email, login string
+	var avatarURL, bannedReason *string
+	err := s.pool.QueryRow(r.Context(), `
+		SELECT u.id, u.password_hash, u.email_verified, u.email, u.login, u.avatar_url,
+		       COALESCE(a.is_banned, false), a.banned_reason
+		FROM users u
+		LEFT JOIN advcusers a ON a.user_id = u.id
+		WHERE u.login = $1 OR u.email = $2
+		ORDER BY u.id LIMIT 1`, identifier, identifier).
+		Scan(&userID, &passwordHash, &emailVerified, &email, &login, &avatarURL, &banned, &bannedReason)
+	if errors.Is(err, pgx.ErrNoRows) {
+		jsonErr(w, http.StatusUnauthorized, "invalid_credentials", "invalid login or password")
+		return
+	}
+	if err != nil {
+		log.Printf("login query: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not log in")
+		return
+	}
+	if !verifyPassword(passwordHash, req.Password) {
+		jsonErr(w, http.StatusUnauthorized, "invalid_credentials", "invalid login or password")
+		return
+	}
+	if banned {
+		reason := "account is banned"
+		if bannedReason != nil && *bannedReason != "" {
+			reason = *bannedReason
+		}
+		jsonErr(w, http.StatusForbidden, "account_banned", reason)
+		return
+	}
+	if s.cfg.RequireEmailVerification && !emailVerified {
+		jsonErr(w, http.StatusForbidden, "email_not_verified", "verify your email before using Kittee Plus")
+		return
+	}
+
+	token, err := randomToken()
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not create session")
+		return
+	}
+	expiresAt := time.Now().Add(sessionTTL)
+	if _, err := s.pool.Exec(r.Context(), `
+		INSERT INTO sessions (token_hash, user_id, expires_at)
+		VALUES ($1, $2, $3)`, hashToken(token), userID, expiresAt); err != nil {
+		log.Printf("session insert: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not create session")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token":      token,
+		"expires_at": expiresAt,
+		"user": map[string]any{
+			"id":             userID,
+			"email":          email,
+			"login":          login,
+			"email_verified": emailVerified,
+			"avatar_url":     avatarURL,
+		},
+	})
+}
+
+func (s *server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
+	token := r.URL.Query().Get("token")
+	if token == "" {
+		jsonErr(w, http.StatusBadRequest, "invalid_token", "token is required")
+		return
+	}
+	tag, err := s.pool.Exec(r.Context(), `
+		UPDATE users
+		SET email_verified = true, verification_token = NULL, verification_sent_at = NULL
+		WHERE verification_token = $1 AND email_verified = false`, token)
+	if err != nil {
+		log.Printf("verify update: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not verify email")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		jsonErr(w, http.StatusBadRequest, "invalid_token", "token is invalid or already used")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":  "ok",
+		"message": "email verified",
+	})
+}
+
+type resendRequest struct {
+	Email string `json:"email"`
+}
+
+func (s *server) handleResendVerification(w http.ResponseWriter, r *http.Request) {
+	var req resendRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+
+	var userID int64
+	var verified bool
+	var sentAt *time.Time
+	err := s.pool.QueryRow(r.Context(), `
+		SELECT id, email_verified, verification_sent_at FROM users WHERE email = $1`, email).
+		Scan(&userID, &verified, &sentAt)
+	if errors.Is(err, pgx.ErrNoRows) || verified {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
+	if err != nil {
+		log.Printf("resend query: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not resend verification")
+		return
+	}
+	if sentAt != nil && time.Since(*sentAt) < resendCooldown {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
+
+	token, err := randomToken()
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not generate token")
+		return
+	}
+	if _, err := s.pool.Exec(r.Context(), `
+		UPDATE users SET verification_token = $1, verification_sent_at = now() WHERE id = $2`, token, userID); err != nil {
+		log.Printf("resend update: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not resend verification")
+		return
+	}
+	sendVerificationMailAsync(s.cfg.SMTP, s.cfg.VerifyURL, email, token)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *server) withAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		header := r.Header.Get("Authorization")
+		if !strings.HasPrefix(header, "Bearer ") {
+			jsonErr(w, http.StatusUnauthorized, "unauthorized", "Bearer token required")
+			return
+		}
+		token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+		if token == "" {
+			jsonErr(w, http.StatusUnauthorized, "unauthorized", "Bearer token required")
+			return
+		}
+
+		var userID int64
+		var emailVerified bool
+		var banned bool
+		var bannedReason *string
+		err := s.pool.QueryRow(r.Context(), `
+			SELECT u.id, u.email_verified, COALESCE(a.is_banned, false), a.banned_reason
+			FROM sessions s
+			JOIN users u ON u.id = s.user_id
+			LEFT JOIN advcusers a ON a.user_id = u.id
+			WHERE s.token_hash = $1 AND s.expires_at > now()`, hashToken(token)).
+			Scan(&userID, &emailVerified, &banned, &bannedReason)
+		if errors.Is(err, pgx.ErrNoRows) {
+			jsonErr(w, http.StatusUnauthorized, "invalid_session", "session is invalid or expired")
+			return
+		}
+		if err != nil {
+			log.Printf("auth query: %v", err)
+			jsonErr(w, http.StatusInternalServerError, "internal", "could not authenticate")
+			return
+		}
+		if banned {
+			reason := "account is banned"
+			if bannedReason != nil && *bannedReason != "" {
+				reason = *bannedReason
+			}
+			jsonErr(w, http.StatusForbidden, "account_banned", reason)
+			return
+		}
+		if s.cfg.RequireEmailVerification && !emailVerified {
+			jsonErr(w, http.StatusForbidden, "email_not_verified", "verify your email before using Kittee Plus")
+			return
+		}
+
+		ctx := context.WithValue(r.Context(), userIDKey, userID)
+		next(w, r.WithContext(ctx))
+	}
+}
+
+func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(userIDKey).(int64)
+	var email, login string
+	var emailVerified bool
+	var admin, moder, verifica, maxed, kitteeAccount, advancedBanner bool
+	var banner, avatarURL *string
+	err := s.pool.QueryRow(r.Context(), `
+		SELECT u.email, u.login, u.email_verified, u.avatar_url,
+		       COALESCE(a.is_admin, false), COALESCE(a.is_moder, false),
+		       COALESCE(a.verifica, false), COALESCE(a.maxed_verifica, false),
+		       COALESCE(a.kittee_account, false), COALESCE(a.have_advanced_banner, false),
+		       a.banner
+		FROM users u LEFT JOIN advcusers a ON a.user_id = u.id
+		WHERE u.id = $1`, userID).
+		Scan(&email, &login, &emailVerified, &avatarURL, &admin, &moder, &verifica, &maxed, &kitteeAccount, &advancedBanner, &banner)
+	if err != nil {
+		log.Printf("me query: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not load profile")
+		return
+	}
+
+	badges := []string{}
+	if admin {
+		badges = append(badges, "/assets/badge/Admin.png")
+	}
+	if moder {
+		badges = append(badges, "/assets/badge/Moderator.png")
+	}
+	if verifica {
+		badges = append(badges, "/assets/badge/Verified.png")
+	}
+	if maxed {
+		badges = append(badges, "/assets/badge/MaxVerified.png")
+	}
+	if kitteeAccount {
+		badges = append(badges, "/assets/badge/KitteeAccount.png")
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":              userID,
+		"email":           email,
+		"login":           login,
+		"email_verified":  emailVerified,
+		"avatar_url":      avatarURL,
+		"badges":          badges,
+		"advanced_banner": advancedBanner,
+		"banner":          banner,
+	})
+}
+
+type createPostRequest struct {
+	Body     string  `json:"body"`
+	ImageIDs []int64 `json:"image_ids"`
+	GroupID  *int64  `json:"group_id"`
+}
+
+func (s *server) handleCreatePost(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(userIDKey).(int64)
+	var req createPostRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	body := strings.TrimSpace(req.Body)
+	if body == "" || len(body) > 10_000 {
+		jsonErr(w, http.StatusBadRequest, "invalid_body", "body must be 1-10000 characters")
+		return
+	}
+	var postID int64
+	var createdAt time.Time
+	err := s.pool.QueryRow(r.Context(), `
+		INSERT INTO posts (user_id, body, group_id) VALUES ($1, $2, $3) RETURNING id, created_at`, userID, body, req.GroupID).
+		Scan(&postID, &createdAt)
+	if err != nil {
+		log.Printf("create post: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not create post")
+		return
+	}
+	if len(req.ImageIDs) > 4 {
+		jsonErr(w, http.StatusBadRequest, "too_many_images", "up to 4 images per post")
+		return
+	}
+	for _, imageID := range req.ImageIDs {
+		_, _ = s.pool.Exec(r.Context(), `
+			UPDATE post_images SET post_id = $1
+			WHERE id = $2 AND uploader_id = $3 AND post_id IS NULL`, postID, imageID, userID)
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"id": postID, "user_id": userID, "body": body, "created_at": createdAt,
+	})
+}

@@ -1,0 +1,13 @@
+# Local secrets / config (use variba.example.plist as a template)
+.env
+variba.plist
+
+# Frontend deps and build output
+frontend/node_modules/
+frontend/dist/
+
+# Compiled binaries and editor/OS junk
+/kitteeplusapi
+/kitteeplus
+*.exe
+.DS_Store
