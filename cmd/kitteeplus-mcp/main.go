@@ -1,0 +1,394 @@
+// kitteeplus-mcp — MCP-сервер (stdio) для нейросетей и агентов.
+// Даёт инструменты для работы с API Kittee Plus: лента, рекомендации,
+// посты, лайки, комментарии, профили, чаты, друзья, уведомления.
+//
+// Переменные окружения:
+//
+//	KITTEEPLUS_API_URL — базовый URL API (по умолчанию http://127.0.0.1:8494)
+//	KITTEEPLUS_TOKEN   — Bearer-токен сессии для приватных методов
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const protocolVersion = "2024-11-05"
+
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type rpcResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type toolDef struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+type apiClient struct {
+	baseURL string
+	token   string
+	http    *http.Client
+}
+
+func schema(props map[string]any, required ...string) map[string]any {
+	s := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
+
+func pString(desc string) map[string]any {
+	return map[string]any{"type": "string", "description": desc}
+}
+
+func pInt(desc string) map[string]any {
+	return map[string]any{"type": "integer", "description": desc}
+}
+
+func pIntArray(desc string) map[string]any {
+	return map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": desc}
+}
+
+func tools() []toolDef {
+	return []toolDef{
+		{"get_config", "Публичная конфигурация инстанса Kittee Plus", schema(map[string]any{})},
+		{"health", "Проверка доступности API и БД", schema(map[string]any{})},
+		{"get_feed", "Лента постов", schema(map[string]any{"limit": pInt("Сколько постов (1-50)"), "offset": pInt("Смещение")})},
+		{"get_recommendations", "Умные рекомендации постов для текущего пользователя", schema(map[string]any{"limit": pInt("Сколько постов (1-50)"), "offset": pInt("Смещение")})},
+		{"get_me", "Профиль текущего пользователя", schema(map[string]any{})},
+		{"create_post", "Создать пост", schema(map[string]any{"body": pString("Текст поста"), "image_ids": pIntArray("ID загруженных изображений"), "group_id": pInt("ID группы (необязательно)")}, "body")},
+		{"like_post", "Поставить лайк посту", schema(map[string]any{"post_id": pInt("ID поста")}, "post_id")},
+		{"unlike_post", "Убрать лайк с поста", schema(map[string]any{"post_id": pInt("ID поста")}, "post_id")},
+		{"get_comments", "Комментарии к посту", schema(map[string]any{"post_id": pInt("ID поста")}, "post_id")},
+		{"add_comment", "Добавить комментарий к посту", schema(map[string]any{"post_id": pInt("ID поста"), "body": pString("Текст комментария")}, "post_id", "body")},
+		{"delete_comment", "Удалить свой комментарий", schema(map[string]any{"comment_id": pInt("ID комментария")}, "comment_id")},
+		{"get_profile", "Профиль пользователя", schema(map[string]any{"user_id": pInt("ID пользователя")}, "user_id")},
+		{"get_user_posts", "Посты пользователя", schema(map[string]any{"user_id": pInt("ID пользователя")}, "user_id")},
+		{"follow_user", "Подписаться на пользователя", schema(map[string]any{"user_id": pInt("ID пользователя")}, "user_id")},
+		{"unfollow_user", "Отписаться от пользователя", schema(map[string]any{"user_id": pInt("ID пользователя")}, "user_id")},
+		{"get_groups", "Список групп", schema(map[string]any{})},
+		{"create_group", "Создать группу", schema(map[string]any{"name": pString("Название группы"), "description": pString("Описание")}, "name")},
+		{"join_group", "Вступить в группу", schema(map[string]any{"group_id": pInt("ID группы")}, "group_id")},
+		{"get_chats", "Список чатов пользователя", schema(map[string]any{})},
+		{"open_chat", "Открыть или создать личный чат с другом", schema(map[string]any{"user_id": pInt("ID пользователя")}, "user_id")},
+		{"create_chat_request", "Отправить заявку на чат", schema(map[string]any{"user_id": pInt("ID пользователя")}, "user_id")},
+		{"create_group_chat", "Создать групповой чат", schema(map[string]any{"name": pString("Название чата"), "member_ids": pIntArray("ID участников")}, "name")},
+		{"get_messages", "Сообщения чата", schema(map[string]any{"chat_id": pInt("ID чата")}, "chat_id")},
+		{"send_message", "Отправить сообщение в чат", schema(map[string]any{"chat_id": pInt("ID чата"), "body": pString("Текст сообщения")}, "chat_id", "body")},
+		{"get_friends", "Список друзей и заявок", schema(map[string]any{})},
+		{"send_friend_request", "Отправить заявку в друзья", schema(map[string]any{"user_id": pInt("ID пользователя")}, "user_id")},
+		{"accept_friend_request", "Принять заявку в друзья", schema(map[string]any{"user_id": pInt("ID пользователя")}, "user_id")},
+		{"get_notifications", "Уведомления пользователя", schema(map[string]any{"limit": pInt("Сколько уведомлений (1-100)"), "offset": pInt("Смещение")})},
+		{"mark_notification_read", "Отметить уведомление прочитанным", schema(map[string]any{"notification_id": pInt("ID уведомления")}, "notification_id")},
+		{"mark_all_notifications_read", "Отметить все уведомления прочитанными", schema(map[string]any{})},
+		{"do_i_need_to_verify_email", "Нужно ли подтверждение почты; если да — письмо отправляется повторно", schema(map[string]any{"email": pString("Email аккаунта (для авторизованного пользователя необязателен)")})},
+		{"resend_verification", "Повторно отправить письмо подтверждения", schema(map[string]any{"email": pString("Email аккаунта")}, "email")},
+	}
+}
+
+func (c *apiClient) request(method, path string, body any) (any, error) {
+	var reader io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		reader = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, c.baseURL+path, reader)
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	var parsed any
+	if len(bytes.TrimSpace(raw)) > 0 {
+		_ = json.Unmarshal(raw, &parsed)
+	}
+	if resp.StatusCode >= 400 {
+		msg := strings.TrimSpace(string(raw))
+		if msg == "" {
+			msg = resp.Status
+		}
+		return nil, fmt.Errorf("API %d: %s", resp.StatusCode, msg)
+	}
+	if parsed == nil {
+		parsed = map[string]any{"status": "ok"}
+	}
+	return parsed, nil
+}
+
+func argString(args map[string]any, key string) string {
+	if v, ok := args[key]; ok {
+		switch t := v.(type) {
+		case string:
+			return t
+		case float64:
+			return strconv.FormatFloat(t, 'f', -1, 64)
+		}
+	}
+	return ""
+}
+
+func argInt64(args map[string]any, key string) (int64, bool) {
+	if v, ok := args[key]; ok {
+		switch t := v.(type) {
+		case float64:
+			return int64(t), true
+		case string:
+			n, err := strconv.ParseInt(t, 10, 64)
+			if err == nil {
+				return n, true
+			}
+		case json.Number:
+			n, err := t.Int64()
+			if err == nil {
+				return n, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func argInt64Slice(args map[string]any, key string) []int64 {
+	out := []int64{}
+	if arr, ok := args[key].([]any); ok {
+		for _, item := range arr {
+			if f, ok := item.(float64); ok {
+				out = append(out, int64(f))
+			}
+		}
+	}
+	return out
+}
+
+func queryParams(pairs ...string) string {
+	q := url.Values{}
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if pairs[i+1] != "" {
+			q.Set(pairs[i], pairs[i+1])
+		}
+	}
+	if enc := q.Encode(); enc != "" {
+		return "?" + enc
+	}
+	return ""
+}
+
+func (c *apiClient) callTool(name string, args map[string]any) (string, bool) {
+	var (
+		res any
+		err error
+	)
+	idOr := func(key string) string {
+		if n, ok := argInt64(args, key); ok {
+			return strconv.FormatInt(n, 10)
+		}
+		return ""
+	}
+	limit := func() string {
+		if n, ok := argInt64(args, "limit"); ok {
+			return strconv.FormatInt(n, 10)
+		}
+		return ""
+	}
+	offset := func() string {
+		if n, ok := argInt64(args, "offset"); ok {
+			return strconv.FormatInt(n, 10)
+		}
+		return ""
+	}
+
+	switch name {
+	case "get_config":
+		res, err = c.request("GET", "/config", nil)
+	case "health":
+		res, err = c.request("GET", "/health", nil)
+	case "get_feed":
+		res, err = c.request("GET", "/api/feed"+queryParams("limit", limit(), "offset", offset()), nil)
+	case "get_recommendations":
+		res, err = c.request("GET", "/api/recommendations"+queryParams("limit", limit(), "offset", offset()), nil)
+	case "get_me":
+		res, err = c.request("GET", "/api/me", nil)
+	case "create_post":
+		body := map[string]any{"body": argString(args, "body")}
+		if ids := argInt64Slice(args, "image_ids"); len(ids) > 0 {
+			body["image_ids"] = ids
+		}
+		if gid, ok := argInt64(args, "group_id"); ok {
+			body["group_id"] = gid
+		}
+		res, err = c.request("POST", "/api/posts", body)
+	case "like_post":
+		res, err = c.request("POST", "/api/posts/"+idOr("post_id")+"/like", map[string]any{})
+	case "unlike_post":
+		res, err = c.request("DELETE", "/api/posts/"+idOr("post_id")+"/like", nil)
+	case "get_comments":
+		res, err = c.request("GET", "/api/posts/"+idOr("post_id")+"/comments", nil)
+	case "add_comment":
+		res, err = c.request("POST", "/api/posts/"+idOr("post_id")+"/comments", map[string]any{"body": argString(args, "body")})
+	case "delete_comment":
+		res, err = c.request("DELETE", "/api/comments/"+idOr("comment_id"), nil)
+	case "get_profile":
+		res, err = c.request("GET", "/api/users/"+idOr("user_id")+"/profile", nil)
+	case "get_user_posts":
+		res, err = c.request("GET", "/api/users/"+idOr("user_id")+"/posts", nil)
+	case "follow_user":
+		res, err = c.request("POST", "/api/users/"+idOr("user_id")+"/follow", map[string]any{})
+	case "unfollow_user":
+		res, err = c.request("DELETE", "/api/users/"+idOr("user_id")+"/follow", nil)
+	case "get_groups":
+		res, err = c.request("GET", "/api/groups", nil)
+	case "create_group":
+		res, err = c.request("POST", "/api/groups", map[string]any{"name": argString(args, "name"), "description": argString(args, "description")})
+	case "join_group":
+		res, err = c.request("POST", "/api/groups/"+idOr("group_id")+"/join", map[string]any{})
+	case "get_chats":
+		res, err = c.request("GET", "/api/chats", nil)
+	case "open_chat":
+		res, err = c.request("POST", "/api/chats", map[string]any{"user_id": mustInt(args, "user_id")})
+	case "create_chat_request":
+		res, err = c.request("POST", "/api/chats/request", map[string]any{"user_id": mustInt(args, "user_id")})
+	case "create_group_chat":
+		res, err = c.request("POST", "/api/chats/group", map[string]any{"name": argString(args, "name"), "member_ids": argInt64Slice(args, "member_ids")})
+	case "get_messages":
+		res, err = c.request("GET", "/api/chats/"+idOr("chat_id")+"/messages", nil)
+	case "send_message":
+		res, err = c.request("POST", "/api/chats/"+idOr("chat_id")+"/messages", map[string]any{"body": argString(args, "body")})
+	case "get_friends":
+		res, err = c.request("GET", "/api/friends", nil)
+	case "send_friend_request":
+		res, err = c.request("POST", "/api/friends", map[string]any{"user_id": mustInt(args, "user_id"), "accept": false})
+	case "accept_friend_request":
+		res, err = c.request("POST", "/api/friends", map[string]any{"user_id": mustInt(args, "user_id"), "accept": true})
+	case "get_notifications":
+		res, err = c.request("GET", "/api/notifications"+queryParams("limit", limit(), "offset", offset()), nil)
+	case "mark_notification_read":
+		res, err = c.request("POST", "/api/notifications/"+idOr("notification_id")+"/read", map[string]any{})
+	case "mark_all_notifications_read":
+		res, err = c.request("POST", "/api/notifications/read-all", map[string]any{})
+	case "do_i_need_to_verify_email":
+		res, err = c.request("POST", "/api/doineedtoreverifyemail", map[string]any{"email": argString(args, "email")})
+	case "resend_verification":
+		res, err = c.request("POST", "/api/resend-verification", map[string]any{"email": argString(args, "email")})
+	default:
+		return "unknown tool: " + name, true
+	}
+	if err != nil {
+		return err.Error(), true
+	}
+	b, _ := json.MarshalIndent(res, "", "  ")
+	return string(b), false
+}
+
+func mustInt(args map[string]any, key string) int64 {
+	n, _ := argInt64(args, key)
+	return n
+}
+
+func respond(out *bufio.Writer, id json.RawMessage, result any, rerr *rpcError) {
+	if len(id) == 0 {
+		return
+	}
+	resp := rpcResponse{JSONRPC: "2.0", ID: id, Result: result, Error: rerr}
+	b, _ := json.Marshal(resp)
+	out.Write(b)
+	out.WriteByte('\n')
+	out.Flush()
+}
+
+func main() {
+	apiURL := strings.TrimRight(os.Getenv("KITTEEPLUS_API_URL"), "/")
+	if apiURL == "" {
+		apiURL = "http://127.0.0.1:8494"
+	}
+	client := &apiClient{
+		baseURL: apiURL,
+		token:   strings.TrimSpace(os.Getenv("KITTEEPLUS_TOKEN")),
+		http:    &http.Client{Timeout: 30 * time.Second},
+	}
+
+	in := bufio.NewScanner(os.Stdin)
+	in.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	out := bufio.NewWriter(os.Stdout)
+
+	for in.Scan() {
+		line := bytes.TrimSpace(in.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var req rpcRequest
+		if err := json.Unmarshal(line, &req); err != nil {
+			respond(out, json.RawMessage("null"), nil, &rpcError{Code: -32700, Message: "parse error"})
+			continue
+		}
+		switch req.Method {
+		case "initialize":
+			respond(out, req.ID, map[string]any{
+				"protocolVersion": protocolVersion,
+				"capabilities":    map[string]any{"tools": map[string]any{}},
+				"serverInfo":      map[string]any{"name": "kitteeplus-mcp", "version": "0.1.0"},
+			}, nil)
+		case "notifications/initialized", "notifications/cancelled":
+			// notification without response
+		case "ping":
+			respond(out, req.ID, map[string]any{}, nil)
+		case "tools/list":
+			respond(out, req.ID, map[string]any{"tools": tools()}, nil)
+		case "tools/call":
+			var params struct {
+				Name      string         `json:"name"`
+				Arguments map[string]any `json:"arguments"`
+			}
+			if err := json.Unmarshal(req.Params, &params); err != nil {
+				respond(out, req.ID, nil, &rpcError{Code: -32602, Message: "invalid params"})
+				continue
+			}
+			text, isErr := client.callTool(params.Name, params.Arguments)
+			respond(out, req.ID, map[string]any{
+				"content": []map[string]any{{"type": "text", "text": text}},
+				"isError": isErr,
+			}, nil)
+		default:
+			if len(req.ID) > 0 {
+				respond(out, req.ID, nil, &rpcError{Code: -32601, Message: "method not found: " + req.Method})
+			}
+		}
+	}
+}

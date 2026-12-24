@@ -46,6 +46,7 @@ const userIDKey contextKey = "userID"
 type server struct {
 	pool *pgxpool.Pool
 	cfg  *Config
+	hub  *notificationHub
 }
 
 type apiError struct {

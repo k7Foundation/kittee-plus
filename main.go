@@ -146,6 +146,11 @@ const maxRequestBody = 1 << 20 // 1 MiB
 // withAPIGuards limits request size and gives every handler a bounded context.
 func withAPIGuards(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// WebSocket-соединение живёт дольше 5 секунд и не имеет обычного тела запроса.
+		if r.URL.Path == "/api/ws" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		r = r.WithContext(ctx)
@@ -195,7 +200,7 @@ func main() {
 	}
 	defer pool.Close()
 
-	s := &server{pool: pool, cfg: &cfg}
+	s := &server{pool: pool, cfg: &cfg, hub: newNotificationHub()}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -255,6 +260,13 @@ func main() {
 
 	mux.HandleFunc("GET /api/friends", s.withAuth(s.handleFriends))
 	mux.HandleFunc("POST /api/friends", s.withAuth(s.handleFriends))
+
+	mux.HandleFunc("GET /api/recommendations", s.withAuth(s.handleRecommendations))
+
+	mux.HandleFunc("GET /api/notifications", s.withAuth(s.handleNotifications))
+	mux.HandleFunc("POST /api/notifications/read-all", s.withAuth(s.handleNotificationRead))
+	mux.HandleFunc("POST /api/notifications/{id}/read", s.withAuth(s.handleNotificationRead))
+	mux.HandleFunc("/api/ws", s.handleWebSocket)
 
 	port := cfg.Port
 	addr := ":" + port

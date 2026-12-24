@@ -37,6 +37,8 @@ type feedPost struct {
 	GroupID   *int64      `json:"group_id"`
 	GroupName *string     `json:"group_name"`
 	Images    []feedImage `json:"images"`
+	Score     float64     `json:"score,omitempty"`
+	Reasons   []string    `json:"reasons,omitempty"`
 
 	score float64
 }
@@ -220,7 +222,10 @@ func (s *server) handleLike(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body string
-	if err := s.pool.QueryRow(r.Context(), `SELECT body FROM posts WHERE id = $1`, postID).Scan(&body); err != nil {
+	var ownerID, imageCount int64
+	if err := s.pool.QueryRow(r.Context(), `
+		SELECT body, user_id, (SELECT count(*) FROM post_images WHERE post_id = posts.id)
+		FROM posts WHERE id = $1`, postID).Scan(&body, &ownerID, &imageCount); err != nil {
 		if err == pgx.ErrNoRows {
 			jsonErr(w, http.StatusNotFound, "not_found", "post not found")
 			return
@@ -248,6 +253,15 @@ func (s *server) handleLike(w http.ResponseWriter, r *http.Request) {
 		}
 		if result.RowsAffected() > 0 {
 			_ = s.adjustInterests(r.Context(), userID, body, 1)
+			var actorLogin string
+			_ = s.pool.QueryRow(r.Context(), `SELECT login FROM users WHERE id = $1`, userID).Scan(&actorLogin)
+			var message string
+			if imageCount > 0 {
+				message = "Пользователь @" + actorLogin + " лайкнул ваши фотографии"
+			} else {
+				message = "Пользователь @" + actorLogin + " лайкнул ваш пост"
+			}
+			s.SendNotification(r.Context(), ownerID, userID, "like", &postID, nil, message)
 		}
 	}
 

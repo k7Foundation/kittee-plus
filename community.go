@@ -109,16 +109,27 @@ func (s *server) handleFollow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var err error
+	notifyFollow := false
 	if r.Method == http.MethodDelete {
 		_, err = s.pool.Exec(r.Context(), `DELETE FROM followers WHERE follower_id=$1 AND followed_id=$2`, viewerID, targetID)
 	} else {
-		_, err = s.pool.Exec(r.Context(), `
+		var tag interface{ RowsAffected() int64 }
+		tag, err = s.pool.Exec(r.Context(), `
 			INSERT INTO followers (follower_id, followed_id) VALUES ($1, $2)
 			ON CONFLICT (follower_id, followed_id) DO NOTHING`, viewerID, targetID)
+		if err == nil && tag != nil && tag.RowsAffected() > 0 {
+			notifyFollow = true
+		}
 	}
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not update follow")
 		return
+	}
+	if notifyFollow {
+		var actorLogin string
+		_ = s.pool.QueryRow(r.Context(), `SELECT login FROM users WHERE id = $1`, viewerID).Scan(&actorLogin)
+		s.SendNotification(r.Context(), targetID, viewerID, "follow", nil, nil,
+			"Пользователь @"+actorLogin+" подписался на вас")
 	}
 	var followers int64
 	_ = s.pool.QueryRow(r.Context(), `SELECT count(*) FROM followers WHERE followed_id=$1`, targetID).Scan(&followers)
@@ -152,10 +163,24 @@ func (s *server) handleComments(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, http.StatusBadRequest, "bad_request", "body is required")
 			return
 		}
-		_, err := s.pool.Exec(r.Context(), `INSERT INTO comments (post_id, user_id, body) VALUES ($1,$2,$3)`, postID, userID, strings.TrimSpace(req.Body))
+		var commentID int64
+		err := s.pool.QueryRow(r.Context(), `
+			INSERT INTO comments (post_id, user_id, body) VALUES ($1,$2,$3)
+			RETURNING id`, postID, userID, strings.TrimSpace(req.Body)).Scan(&commentID)
 		if err != nil {
 			jsonErr(w, http.StatusInternalServerError, "internal", "could not add comment")
 			return
+		}
+		var ownerID int64
+		if err := s.pool.QueryRow(r.Context(), `SELECT user_id FROM posts WHERE id = $1`, postID).Scan(&ownerID); err == nil {
+			var actorLogin string
+			_ = s.pool.QueryRow(r.Context(), `SELECT login FROM users WHERE id = $1`, userID).Scan(&actorLogin)
+			preview := strings.TrimSpace(req.Body)
+			if r := []rune(preview); len(r) > 80 {
+				preview = string(r[:80]) + "…"
+			}
+			s.SendNotification(r.Context(), ownerID, userID, "comment", &postID, &commentID,
+				"Пользователь @"+actorLogin+" прокомментировал ваш пост: "+preview)
 		}
 		writeJSON(w, http.StatusCreated, map[string]string{"status": "ok"})
 		return
