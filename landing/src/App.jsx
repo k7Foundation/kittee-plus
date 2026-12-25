@@ -120,6 +120,7 @@ export default function App() {
           <div slot="content" className="hero-content">
             <div className="brand-row">
               <img className="logo" src="/assets/TextLogo.png" alt="Kittee Plus" />
+              <span className="beta-pill">Бета</span>
             </div>
             <p className="lead">
               Kittee Plus — опенсорсная (open source) социальная сеть, где есть всё нужное.
