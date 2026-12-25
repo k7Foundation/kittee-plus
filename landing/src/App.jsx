@@ -1,15 +1,14 @@
 import { useEffect, useState } from 'react'
 import { M3eAvatar } from '@m3e/react/avatar'
-import { M3eBadge } from '@m3e/react/badge'
 import { M3eButton } from '@m3e/react/button'
 import { M3eCallout } from '@m3e/react/callout'
 import { M3eCard } from '@m3e/react/card'
-import { M3eChip, M3eChipSet } from '@m3e/react/chips'
 import { M3eDivider } from '@m3e/react/divider'
 import { M3eIcon } from '@m3e/react/icon'
 import { M3eList, M3eListItem } from '@m3e/react/list'
 import { M3eTheme } from '@m3e/react/theme'
 import AccountManager from './AccountManager.jsx'
+import LegalPage from './LegalPage.jsx'
 
 const GITHUB = 'https://github.com/k7Foundation/kittee-plus'
 
@@ -55,6 +54,16 @@ export default function App() {
   }, [])
 
   const s = stats?.stats || {}
+  const pathname = (window.location.pathname.replace(/\/+$/, '') || '/')
+  const legalMode = pathname === '/terms' ? 'terms' : pathname === '/privacy' ? 'privacy' : pathname === '/legal' ? 'both' : null
+
+  if (legalMode) {
+    return (
+      <M3eTheme color="#7C8CFF" scheme="dark" strong-focus motion="expressive">
+        <LegalPage mode={legalMode} />
+      </M3eTheme>
+    )
+  }
 
   return (
     <M3eTheme color="#7C8CFF" scheme="dark" strong-focus motion="expressive">
@@ -84,11 +93,11 @@ export default function App() {
           <div slot="content" className="hero-content">
             <div className="brand-row">
               <img className="logo" src="/assets/TextLogo.png" alt="Kittee Plus" />
-              <M3eBadge size="medium" className="version-badge">API V1 · OPEN SOURCE</M3eBadge>
             </div>
             <p className="lead">
-              Социальная платформа для телефона: лента и умные рекомендации, чаты с серверным
-              шифрованием, настройки приватности, уведомления и MCP-сервер для нейросетей.
+              Kittee Plus — опенсорсная (open source) социальная сеть, где есть всё нужное:
+              лента и умные рекомендации, чаты с серверным шифрованием, настройки приватности,
+              уведомления и MCP-сервер для нейросетей.
             </p>
             <div className="cta-row">
               <M3eButton variant="filled" size="large" shape="round" href={GITHUB} target="_blank" rel="noopener">
@@ -100,13 +109,6 @@ export default function App() {
                 Гайд для клиента
               </M3eButton>
             </div>
-            <M3eChipSet className="feature-chips">
-              <M3eChip>Лента и рекомендации</M3eChip>
-              <M3eChip>Чаты</M3eChip>
-              <M3eChip>MCP-токены и боты</M3eChip>
-              <M3eChip>Приватность</M3eChip>
-              <M3eChip>WebSocket</M3eChip>
-            </M3eChipSet>
           </div>
         </M3eCard>
 
@@ -169,6 +171,11 @@ export default function App() {
 
         <footer className="foot">
           <span>Kittee Plus · публичная страница инстанса</span>
+          <nav className="foot-links" aria-label="Правовые документы">
+            <a href="/terms">Условия использования</a>
+            <a href="/privacy">Политика конфиденциальности</a>
+            <a href="/legal">Все документы</a>
+          </nav>
           {stats?.updated && <span>Обновлено: {formatLocal(stats.updated)}</span>}
         </footer>
       </div>

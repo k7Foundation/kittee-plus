@@ -222,6 +222,22 @@ server {
         add_header Cache-Control "no-store, no-cache, must-revalidate";
     }
 
+    # Правовые документы: /terms, /privacy и общая страница /legal
+    location = /terms {
+        try_files /landing/index.html =404;
+        add_header Cache-Control "no-store, no-cache, must-revalidate";
+    }
+
+    location = /privacy {
+        try_files /landing/index.html =404;
+        add_header Cache-Control "no-store, no-cache, must-revalidate";
+    }
+
+    location = /legal {
+        try_files /landing/index.html =404;
+        add_header Cache-Control "no-store, no-cache, must-revalidate";
+    }
+
     location /api/ {
         proxy_pass http://127.0.0.1:8494;
         proxy_set_header Host $host;
@@ -284,6 +300,11 @@ cp -r dist/* /var/www/kitteeplus/landing/
 В правом верхнем углу лендинга будет кнопка «Аккаунт» — менеджер аккаунта: регистрация, вход,
 профиль, просмотр публикаций, приватность и MCP-токены прямо из браузера, без установки клиента.
 Создавать публикации с компьютера нельзя — только в мобильном приложении Kittee.
+
+На лендинге также есть страницы правовых документов: `/terms` (условия использования),
+`/privacy` (политика конфиденциальности) и `/legal` (оба документа на одной странице).
+Текст берётся из API `/api/v1/legal/terms` и `/api/v1/legal/privacy`, то есть из локальных
+файлов инстанса `terms.md` и `privacy.md` (или шаблонов `terms.example.md` / `privacy.example.md`).
 Скрипт статистики `deploy/stats.php` в Git не входит (как и остальные live-конфиги) —
 если он нужен, положите свой PHP-скрипт в `/var/www/kitteeplus/stats.php` и настройте
 PHP-FPM в nginx. Для приватного инстанса публичную страницу можно не поднимать.
