@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Гайд для клиента
+    url: https://github.com/k7Foundation/kittee-plus/blob/main/CLIENT_GUIDE.md
+    about: Документация API, авторизации, MCP и требований к клиенту
