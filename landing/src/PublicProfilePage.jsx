@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import lottie from 'lottie-web/build/player/lottie_light'
 import { M3eAvatar } from '@m3e/react/avatar'
+import { M3eButton } from '@m3e/react/button'
 import { M3eCallout } from '@m3e/react/callout'
 import { M3eCard } from '@m3e/react/card'
 import { M3eIcon } from '@m3e/react/icon'
@@ -8,7 +9,7 @@ import { M3eIcon } from '@m3e/react/icon'
 const API = '/api/v1'
 const DEFAULT_AVATAR = '/assets/noavatar.png'
 const DEFAULT_BANNER = '/assets/standartbanner.png'
-const EMPTY_POSTS_ANIMATION = 'https://fonts.gstatic.com/s/e/notoemoji/latest/1f607/lottie.json'
+const EMPTY_POSTS_ANIMATION = 'https://fonts.gstatic.com/s/e/notoemoji/latest/1f636_200d_1f32b/lottie.json'
 
 const ERROR_TEXT = {
   not_found: 'Пользователь не найден',
@@ -200,7 +201,10 @@ export default function PublicProfilePage({ initialUsername = '' }) {
         <a href="/" aria-label="Kittee Plus — на главную">
           <img className="logo" src="/assets/TextLogo.png" alt="Kittee Plus" />
         </a>
-        <a className="pub-home" href="/">← На главную</a>
+        <M3eButton variant="tonal" size="small" shape="round" href="/">
+          <M3eIcon slot="leading" variant="rounded" name="arrow_back" />
+          На главную
+        </M3eButton>
       </header>
 
       {error && (

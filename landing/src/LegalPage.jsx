@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
+import { M3eButton } from '@m3e/react/button'
 import { M3eCallout } from '@m3e/react/callout'
 import { M3eCard } from '@m3e/react/card'
 import { M3eDivider } from '@m3e/react/divider'
+import { M3eIcon } from '@m3e/react/icon'
 
 function renderInline(text, keyPrefix = 'i') {
   const nodes = []
@@ -205,7 +207,10 @@ export default function LegalPage({ mode = 'terms' }) {
       })}
 
       <footer className="legal-foot">
-        <a href="/">← На главную</a>
+        <M3eButton variant="tonal" size="small" shape="round" href="/">
+          <M3eIcon slot="leading" variant="rounded" name="arrow_back" />
+          На главную
+        </M3eButton>
         <nav className="legal-nav">
           {mode !== 'privacy' && <a href="/privacy">Политика конфиденциальности</a>}
           {mode !== 'terms' && <a href="/terms">Условия использования</a>}

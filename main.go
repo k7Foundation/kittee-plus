@@ -207,7 +207,7 @@ func main() {
 		cfg.AppBaseURL = "https://kitteeplus.nikiya.xyz"
 	}
 	if cfg.VerifyURL == "" {
-		cfg.VerifyURL = cfg.AppBaseURL + "/app/verify"
+		cfg.VerifyURL = cfg.AppBaseURL + "/verify"
 	}
 	if cfg.Port == "" {
 		cfg.Port = "8494"

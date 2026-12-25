@@ -267,8 +267,6 @@ m3e-button.account-corner-btn {
 /* Public profile page /u/ */
 .pub-page { max-width: 900px; margin: 0 auto; padding: 28px 20px 56px; display: grid; gap: 20px; }
 .pub-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.pub-home { color: #a9b8ff; text-decoration: none; font-size: 14px; }
-.pub-home:hover { text-decoration: underline; }
 .pub-card { border-radius: 28px; --m3e-card-container-color: #161f36; }
 .pub-card [slot="content"] { padding: 0; overflow: hidden; }
 .pub-error { width: 100%; }
@@ -304,7 +302,7 @@ m3e-button.account-corner-btn {
 .pub-post-stats span { display: inline-flex; align-items: center; gap: 5px; }
 .pub-post-stats m3e-icon { font-size: 18px; width: 18px; height: 18px; }
 .pub-no-posts { display: grid; justify-items: center; gap: 8px; padding: 26px 22px; border-radius: 24px; background: #161f36; text-align: center; }
-.pub-lottie { width: 120px; height: 120px; }
+.pub-lottie { width: 64px; height: 64px; }
 .pub-lottie svg { display: block; width: 100%; height: 100%; }
 .pub-lottie-failed { display: none; }
 .pub-no-posts p { margin: 0; max-width: 560px; color: var(--md-sys-color-on-surface-variant); font-size: 14px; line-height: 1.5; }
