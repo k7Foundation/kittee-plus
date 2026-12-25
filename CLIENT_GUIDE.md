@@ -290,12 +290,15 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
 - `GET /api/v1/feed/public?limit=20&offset=0` — публичная лента без авторизации.
 - `GET /api/v1/public/users/{username}` — публичный профиль по username без авторизации
   (`id`, `login`, `display_name`, `avatar_url`, `banner_url`, `badges`, `followers`, `following`,
-  `posts`, `created_at`). Посты и почта не возвращаются; для закрытого профиля — `403 profile_private`.
-  Страница лендинга: `/u/` или `/u/{username}`.
+  `posts` — количество публикаций, `posts_list` — до 50 последних публикаций с `id`, `body`,
+  `created_at`, `ai_generated`, `likes`, `comments`, `images`, `created_at`). Почта не возвращается;
+  для закрытого профиля — `403 profile_private`. Страница лендинга: `/u/{username}` (если публикаций
+  нет, показывается заглушка с Lottie-анимацией).
 - `GET /api/v1/recommendations?limit=20&offset=0` — умная лента; у постов есть `score` и `reasons`.
 - `GET /api/v1/users/{id}/profile`, `GET /api/v1/users/{id}/posts`.
 - `POST|DELETE /api/v1/users/{id}/follow`.
 - `POST /api/v1/posts` — `{"body": "...", "image_ids": [1,2], "group_id": null, "ai_generated": false}`. Публикации создаются только из мобильного приложения Kittee: запросы из браузера (с заголовками `Origin`/`Referer`) получают `403` с `code: "posts_mobile_only"`.
+- `DELETE /api/v1/posts/{id}` — удалить собственную публикацию. Удалить чужой пост нельзя (`403 forbidden`). Вместе с постом удаляются его комментарии, лайки и картинки; открытые жалобы на пост помечаются `actioned`.
 - `POST|DELETE /api/v1/posts/{id}/like`.
 - `GET|POST /api/v1/posts/{id}/comments`, `DELETE /api/v1/comments/{id}`.
 - `POST /api/v1/upload`, `POST /api/v1/avatar`, `POST /api/v1/banner` — загрузка изображений (`multipart/form-data`, поле `file`).
@@ -474,12 +477,17 @@ MCP-токен привязан к аккаунту пользователя и 
 
 - обзор: количество пользователей, активных, ботов, админов, блокировок, публикаций, комментариев, жалоб и активных MCP-токенов;
 - пользователи: поиск и фильтры (`admins`, `moderators`, `banned`, `bots`), выдача/снятие ролей и галочек, блокировка с причиной;
+- новый пост: публикация текста с картинками (до 4 штук) от имени администратора; картинки загружаются через `POST /api/v1/upload`, затем пост создаётся через `POST /api/v1/admin/posts`;
 - публикации: поиск по тексту/автору и удаление;
 - жалобы: фильтр по статусу, смена статуса (`open`, `reviewed`, `dismissed`, `actioned`) и удаление публикации/комментария прямо из жалобы.
 
 Администратор не может снять права администратора с самого себя или заблокировать
 себя. При блокировке все сессии пользователя удаляются, а его запросы начинают
 получать `403 account_banned`.
+
+Создать пост из админ-панели можно только через админский эндпоинт
+`POST /api/v1/admin/posts` (`{"body": "...", "image_ids": [1,2]}`): обычный
+`POST /api/v1/posts` из браузера по-прежнему запрещён для всех, включая админов.
 
 ---
 

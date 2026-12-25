@@ -93,7 +93,7 @@ curl http://127.0.0.1:8494/config
   Email передаётся в query (`?email=`) или JSON-теле (`{"email": "..."}`),
   либо подставляется из Bearer-сессии;
 - `GET /api/v1/feed/public`;
-- `GET /api/v1/public/users/{username}` — публичный профиль по username (без авторизации, только для открытого профиля; закрытый вернёт `403 profile_private`). Почта и посты не отдаются;
+- `GET /api/v1/public/users/{username}` — публичный профиль по username (без авторизации, только для открытого профиля; закрытый вернёт `403 profile_private`). Почта не отдаётся; в `posts_list` возвращаются публикации пользователя (до 50 последних) с картинками, лайками и комментариями;
 - `GET /api/v1/legal` — список документов (политика конфиденциальности и условия использования) со ссылками;
 - `GET /api/v1/legal/privacy`, `GET /api/v1/legal/terms` — документ в JSON (`content` — Markdown);
   с `?format=markdown` возвращается чистый Markdown (`text/markdown`).
@@ -108,6 +108,7 @@ curl http://127.0.0.1:8494/config
 
 - `GET /api/v1/me`, `PATCH /api/v1/me` (`{"display_name": "..."}`), `POST /api/v1/me/email` (`{"email": "..."}` — добавить/сменить почту и отправить письмо для подтверждения), `POST /api/v1/me/password` (`{"current_password": "...", "new_password": "..."}`);
 - `POST /api/v1/posts` — только из мобильного приложения: браузерные запросы с `Origin`/`Referer` получают `403 posts_mobile_only`;
+- `DELETE /api/v1/posts/{id}` — удалить свою публикацию (чужую нельзя, `403 forbidden`); комментарии, лайки и картинки удаляются вместе с постом, открытые жалобы на него закрываются;
 - `GET /api/v1/feed`, `POST|DELETE /api/v1/posts/{id}/like`;
 - `POST /api/v1/upload`, `POST /api/v1/avatar`, `POST /api/v1/banner`;
 - `GET /api/v1/users/{id}/profile`, `GET /api/v1/users/{id}/posts`, `POST|DELETE /api/v1/users/{id}/follow`;
@@ -134,11 +135,13 @@ curl http://127.0.0.1:8494/config
 - `GET /api/v1/admin/users?q=&filter=&limit=&offset=` — поиск и список пользователей; `filter`: `admins`, `moderators`, `banned`, `bots`;
 - `PATCH /api/v1/admin/users/{id}` — роли, галочки и блокировка: `is_admin`, `is_moder`, `verifica`, `maxed_verifica`, `kittee_account`, `is_banned`, `banned_reason`. Снять админа с себя или заблокировать себя нельзя;
 - `GET /api/v1/admin/posts?q=&limit=&offset=` — все публикации (включая закрытые профили);
+- `POST /api/v1/admin/posts` — опубликовать пост из админ-панели: `{"body": "...", "image_ids": [1,2]}` (сначала загрузите картинки через `POST /api/v1/upload`, до 4 штук; браузерное ограничение `posts_mobile_only` на админов не распространяется);
 - `DELETE /api/v1/admin/posts/{id}`, `DELETE /api/v1/admin/comments/{id}` — удалить публикацию или комментарий; открытые жалобы на цель помечаются `actioned`;
 - `GET /api/v1/admin/reports?status=&limit=&offset=`, `PATCH /api/v1/admin/reports/{id}` (`{"status":"open|reviewed|dismissed|actioned"}`) — разбор жалоб.
 
 Веб-панель: `/admin` на лендинге. Кнопка «Админ-панель» появляется в менеджере аккаунта
-только у администратора.
+только у администратора. Во вкладке «Новый пост» можно опубликовать запись с картинками
+(до 4 штук).
 
 ## Шифрование чатов
 

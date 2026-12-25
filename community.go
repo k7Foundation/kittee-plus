@@ -83,21 +83,32 @@ func (s *server) handleProfile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, p)
 }
 
+type publicProfilePost struct {
+	ID          int64       `json:"id"`
+	Body        string      `json:"body"`
+	CreatedAt   time.Time   `json:"created_at"`
+	AIGenerated bool        `json:"ai_generated"`
+	Likes       int64       `json:"likes"`
+	Comments    int64       `json:"comments"`
+	Images      []feedImage `json:"images"`
+}
+
 type publicProfileResponse struct {
-	ID          int64     `json:"id"`
-	Login       string    `json:"login"`
-	DisplayName *string   `json:"display_name"`
-	AvatarURL   *string   `json:"avatar_url"`
-	BannerURL   *string   `json:"banner_url"`
-	Badges      []string  `json:"badges"`
-	Followers   int64     `json:"followers"`
-	Following   int64     `json:"following"`
-	Posts       int64     `json:"posts"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID          int64               `json:"id"`
+	Login       string              `json:"login"`
+	DisplayName *string             `json:"display_name"`
+	AvatarURL   *string             `json:"avatar_url"`
+	BannerURL   *string             `json:"banner_url"`
+	Badges      []string            `json:"badges"`
+	Followers   int64               `json:"followers"`
+	Following   int64               `json:"following"`
+	Posts       int64               `json:"posts"`
+	PostsList   []publicProfilePost `json:"posts_list"`
+	CreatedAt   time.Time           `json:"created_at"`
 }
 
 // handlePublicProfile отдаёт публичный профиль по username без авторизации.
-// Закрытые профили (profile_type=private) недоступны; почта и посты не отдаются.
+// Закрытые профили (profile_type=private) недоступны; почта не отдаётся.
 func (s *server) handlePublicProfile(w http.ResponseWriter, r *http.Request) {
 	username := strings.TrimSpace(r.PathValue("username"))
 	username = strings.TrimPrefix(username, "@")
@@ -141,6 +152,54 @@ func (s *server) handlePublicProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.Badges = badgePaths(admin, moder, verifica, maxed, account)
+	p.PostsList = []publicProfilePost{}
+
+	rows, err := s.pool.Query(r.Context(), `
+		SELECT p.id, p.body, p.created_at, p.ai_generated,
+		       (SELECT count(*) FROM post_likes l WHERE l.post_id=p.id),
+		       (SELECT count(*) FROM comments c WHERE c.post_id=p.id)
+		FROM posts p WHERE p.user_id=$1 ORDER BY p.created_at DESC LIMIT 50`, p.ID)
+	if err != nil {
+		log.Printf("public profile posts: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not load posts")
+		return
+	}
+	postIDs := []int64{}
+	for rows.Next() {
+		var post publicProfilePost
+		if rows.Scan(&post.ID, &post.Body, &post.CreatedAt, &post.AIGenerated, &post.Likes, &post.Comments) == nil {
+			post.Images = []feedImage{}
+			p.PostsList = append(p.PostsList, post)
+			postIDs = append(postIDs, post.ID)
+		}
+	}
+	rows.Close()
+
+	if len(postIDs) > 0 {
+		imageRows, err := s.pool.Query(r.Context(), `
+			SELECT id, post_id, path, COALESCE(thumb_path, ''), position
+			FROM post_images WHERE post_id = ANY($1) ORDER BY post_id, position, id`, postIDs)
+		if err != nil {
+			log.Printf("public profile post images: %v", err)
+			jsonErr(w, http.StatusInternalServerError, "internal", "could not load posts")
+			return
+		}
+		imagesByPost := make(map[int64][]feedImage)
+		for imageRows.Next() {
+			var image feedImage
+			var postID int64
+			if imageRows.Scan(&image.ID, &postID, &image.Path, &image.ThumbPath, &image.Position) == nil {
+				imagesByPost[postID] = append(imagesByPost[postID], image)
+			}
+		}
+		imageRows.Close()
+		for i := range p.PostsList {
+			if images := imagesByPost[p.PostsList[i].ID]; images != nil {
+				p.PostsList[i].Images = images
+			}
+		}
+	}
+
 	writeJSON(w, http.StatusOK, p)
 }
 

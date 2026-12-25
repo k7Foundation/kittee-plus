@@ -353,6 +353,80 @@ type adminPost struct {
 	Images      int64     `json:"images"`
 }
 
+// handleAdminCreatePost публикует пост от имени администратора из веб-панели.
+// Обычное создание постов из браузера по-прежнему запрещено (posts_mobile_only).
+func (s *server) handleAdminCreatePost(w http.ResponseWriter, r *http.Request) {
+	adminID := r.Context().Value(userIDKey).(int64)
+	var req struct {
+		Body        string  `json:"body"`
+		ImageIDs    []int64 `json:"image_ids"`
+		AIGenerated bool    `json:"ai_generated"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	body := strings.TrimSpace(req.Body)
+	if body == "" || len(body) > 10_000 {
+		jsonErr(w, http.StatusBadRequest, "invalid_body", "body must be 1-10000 characters")
+		return
+	}
+	if len(req.ImageIDs) > 4 {
+		jsonErr(w, http.StatusBadRequest, "too_many_images", "up to 4 images per post")
+		return
+	}
+	seen := make(map[int64]bool, len(req.ImageIDs))
+	for _, id := range req.ImageIDs {
+		if id <= 0 || seen[id] {
+			jsonErr(w, http.StatusBadRequest, "invalid_image", "invalid or duplicate image id")
+			return
+		}
+		seen[id] = true
+	}
+
+	ctx := r.Context()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not create post")
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	var postID int64
+	var createdAt time.Time
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO posts (user_id, body, ai_generated) VALUES ($1, $2, $3)
+		RETURNING id, created_at`, adminID, body, req.AIGenerated).Scan(&postID, &createdAt); err != nil {
+		log.Printf("admin create post: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not create post")
+		return
+	}
+	for pos, imageID := range req.ImageIDs {
+		tag, err := tx.Exec(ctx, `
+			UPDATE post_images SET post_id = $1, position = $2
+			WHERE id = $3 AND uploader_id = $4 AND post_id IS NULL`,
+			postID, pos, imageID, adminID)
+		if err != nil {
+			log.Printf("admin create post image: %v", err)
+			jsonErr(w, http.StatusInternalServerError, "internal", "could not attach image")
+			return
+		}
+		if tag.RowsAffected() != 1 {
+			jsonErr(w, http.StatusBadRequest, "invalid_image", "image not found or already used")
+			return
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		log.Printf("admin create post commit: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not create post")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"id": postID, "user_id": adminID, "body": body, "created_at": createdAt,
+		"ai_generated": req.AIGenerated, "image_ids": req.ImageIDs,
+	})
+}
+
 func (s *server) handleAdminPosts(w http.ResponseWriter, r *http.Request) {
 	limit, offset := pagination(r)
 	q := strings.TrimSpace(r.URL.Query().Get("q"))

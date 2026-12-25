@@ -20,10 +20,15 @@ const ERROR_TEXT = {
   cannot_remove_own_admin: 'Нельзя снять права администратора у самого себя',
   cannot_ban_self: 'Нельзя заблокировать самого себя',
   invalid_banned_reason: 'Причина блокировки слишком длинная',
+  invalid_body: 'Текст публикации должен быть от 1 до 10000 символов',
+  too_many_images: 'Можно прикрепить не больше 4 картинок',
+  invalid_image: 'Картинка не найдена или уже использована',
+  upload_failed: 'Не удалось загрузить картинку',
 }
 
 const TABS = [
   ['overview', 'Обзор', 'dashboard'],
+  ['new', 'Новый пост', 'edit'],
   ['users', 'Пользователи', 'group'],
   ['posts', 'Публикации', 'article'],
   ['reports', 'Жалобы', 'flag'],
@@ -113,6 +118,31 @@ async function api(path, { method = 'GET', body } = {}) {
   return data
 }
 
+async function apiUpload(path, file) {
+  const token = getToken()
+  const form = new FormData()
+  form.append('file', file)
+  let response
+  try {
+    response = await fetch(API + path, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      body: form,
+    })
+  } catch {
+    throw new Error('Не удалось загрузить картинку')
+  }
+  let data = {}
+  try { data = await response.json() } catch { /* пустой ответ */ }
+  if (!response.ok) {
+    const err = new Error(ERROR_TEXT[data.code] || data.error || `Ошибка ${response.status}`)
+    err.code = data.code
+    err.status = response.status
+    throw err
+  }
+  return data
+}
+
 function Avatar({ url, size = 38 }) {
   return (
     <M3eAvatar className="avatar" style={{ '--m3e-avatar-size': `${size}px` }}>
@@ -159,6 +189,10 @@ export default function AdminPanel() {
 
   const [overview, setOverview] = useState(null)
   const [overviewBusy, setOverviewBusy] = useState(false)
+
+  const [composeBody, setComposeBody] = useState('')
+  const [composePhotos, setComposePhotos] = useState([])
+  const [composeBusy, setComposeBusy] = useState(false)
 
   const [userSearch, setUserSearch] = useState('')
   const [userQuery, setUserQuery] = useState('')
@@ -357,6 +391,72 @@ export default function AdminPanel() {
     }, 'Пользователь обновлён')
   }
 
+  const clearComposePhotos = () => {
+    setComposePhotos((list) => {
+      list.forEach((item) => URL.revokeObjectURL(item.url))
+      return []
+    })
+  }
+
+  const pickComposePhotos = (event) => {
+    const picked = Array.from(event.target.files || [])
+      .filter((file) => file.type.startsWith('image/'))
+    event.target.value = ''
+    if (picked.length === 0) return
+    setComposePhotos((list) => {
+      const room = 4 - list.length
+      const next = picked.slice(0, Math.max(0, room)).map((file) => ({
+        file, name: file.name, url: URL.createObjectURL(file),
+      }))
+      if (picked.length > room) setError('Можно прикрепить не больше 4 картинок')
+      return [...list, ...next]
+    })
+  }
+
+  const removeComposePhoto = (index) => {
+    setComposePhotos((list) => {
+      const item = list[index]
+      if (item) URL.revokeObjectURL(item.url)
+      return list.filter((_, i) => i !== index)
+    })
+  }
+
+  const publishPost = async () => {
+    clearMessages()
+    const body = composeBody.trim()
+    if (!body) {
+      setError('Введите текст публикации')
+      return
+    }
+    if (body.length > 10000) {
+      setError(ERROR_TEXT.invalid_body)
+      return
+    }
+    setComposeBusy(true)
+    try {
+      const imageIds = []
+      for (const item of composePhotos) {
+        const uploaded = await apiUpload('/upload', item.file)
+        imageIds.push(uploaded.id)
+      }
+      await api('/admin/posts', {
+        method: 'POST',
+        body: { body, image_ids: imageIds },
+      })
+      setComposeBody('')
+      clearComposePhotos()
+      setNotice('Публикация создана')
+      setPostSearch('')
+      setPostQuery('')
+      setPostOffset(0)
+      setTab('posts')
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setComposeBusy(false)
+    }
+  }
+
   const submitPostSearch = (event) => {
     event.preventDefault()
     clearMessages()
@@ -545,6 +645,7 @@ export default function AdminPanel() {
                   </div>
                   <ul className="adm-info-list">
                     <li>Искать пользователей, выдавать и снимать роли, галочки и блокировку.</li>
+                    <li>Публиковать посты с картинками (до 4 штук) от имени администратора.</li>
                     <li>Просматривать и удалять любые публикации, включая публикации из закрытых профилей.</li>
                     <li>Разбирать жалобы: менять статус и удалять нарушающие публикации или комментарии.</li>
                   </ul>
@@ -555,6 +656,89 @@ export default function AdminPanel() {
               </M3eCard>
             </>
           )}
+        </div>
+      )}
+
+      {tab === 'new' && (
+        <div className="adm-panel">
+          <M3eCard variant="filled" className="adm-editor-card">
+            <div slot="content" className="adm-compose">
+              <div className="panel-head">
+                <M3eIcon variant="rounded" name="edit" />
+                <h2>Новая публикация</h2>
+              </div>
+              <p className="muted adm-hint">
+                Публикация появится в ленте от имени аккаунта {displayName(me)}. Можно прикрепить до 4 картинок.
+              </p>
+              <textarea
+                className="adm-compose-text"
+                placeholder="Что нового?"
+                rows={6}
+                maxLength={10000}
+                value={composeBody}
+                disabled={composeBusy}
+                onChange={(e) => setComposeBody(e.target.value)}
+              />
+              <div className="adm-compose-counter">{composeBody.length} / 10000</div>
+
+              <div className="adm-compose-photos">
+                {composePhotos.map((item, index) => (
+                  <div className="adm-compose-photo" key={item.url}>
+                    <img src={item.url} alt={item.name} />
+                    <button
+                      type="button"
+                      aria-label="Удалить картинку"
+                      disabled={composeBusy}
+                      onClick={() => removeComposePhoto(index)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+                {composePhotos.length < 4 && (
+                  <button
+                    type="button"
+                    className="adm-compose-add"
+                    disabled={composeBusy}
+                    onClick={() => document.getElementById('adm-compose-files')?.click()}
+                  >
+                    <M3eIcon variant="rounded" name="add_photo_alternate" />
+                    <span>Картинки {composePhotos.length}/4</span>
+                  </button>
+                )}
+              </div>
+              <input
+                id="adm-compose-files"
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                onChange={pickComposePhotos}
+              />
+
+              <div className="acct-actions">
+                <M3eButton
+                  variant="filled"
+                  size="medium"
+                  shape="round"
+                  disabled={composeBusy || !composeBody.trim()}
+                  onClick={publishPost}
+                >
+                  <M3eIcon slot="leading" variant="rounded" name="send" />
+                  {composeBusy ? 'Публикуем…' : 'Опубликовать'}
+                </M3eButton>
+                <M3eButton
+                  variant="tonal"
+                  size="medium"
+                  shape="round"
+                  disabled={composeBusy}
+                  onClick={() => { clearMessages(); setComposeBody(''); clearComposePhotos() }}
+                >
+                  Очистить
+                </M3eButton>
+              </div>
+            </div>
+          </M3eCard>
         </div>
       )}
 

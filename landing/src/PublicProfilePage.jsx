@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import lottie from 'lottie-web/build/player/lottie_light'
 import { M3eAvatar } from '@m3e/react/avatar'
-import { M3eButton } from '@m3e/react/button'
 import { M3eCallout } from '@m3e/react/callout'
 import { M3eCard } from '@m3e/react/card'
 import { M3eIcon } from '@m3e/react/icon'
@@ -8,6 +8,7 @@ import { M3eIcon } from '@m3e/react/icon'
 const API = '/api/v1'
 const DEFAULT_AVATAR = '/assets/noavatar.png'
 const DEFAULT_BANNER = '/assets/standartbanner.png'
+const EMPTY_POSTS_ANIMATION = 'https://fonts.gstatic.com/s/e/notoemoji/latest/1f607/lottie.json'
 
 const ERROR_TEXT = {
   not_found: 'Пользователь не найден',
@@ -26,6 +27,13 @@ function formatDate(iso) {
   return new Intl.DateTimeFormat(undefined, { dateStyle: 'long' }).format(d)
 }
 
+function formatDateTime(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return ''
+  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(d)
+}
+
 function displayName(p) {
   return (p?.display_name || p?.login || '').trim()
 }
@@ -35,8 +43,7 @@ async function fetchPublicProfile(username) {
   try {
     response = await fetch(`${API}/public/users/${encodeURIComponent(username)}`, { cache: 'no-store' })
   } catch {
-    const err = new Error('Не удалось связаться с сервером')
-    throw err
+    throw new Error('Не удалось связаться с сервером')
   }
   let data = {}
   try { data = await response.json() } catch { /* empty body */ }
@@ -61,8 +68,63 @@ function PublicAvatar({ url, size = 96 }) {
   )
 }
 
+function EmptyPostsAnimation() {
+  const holderRef = useRef(null)
+
+  useEffect(() => {
+    const holder = holderRef.current
+    if (!holder) return undefined
+    let active = true
+    const animation = lottie.loadAnimation({
+      container: holder,
+      renderer: 'svg',
+      loop: true,
+      autoplay: true,
+      path: EMPTY_POSTS_ANIMATION,
+    })
+    animation.addEventListener('data_failed', () => {
+      if (active) holder.classList.add('pub-lottie-failed')
+    })
+    return () => {
+      active = false
+      animation.destroy()
+    }
+  }, [])
+
+  return <div className="pub-lottie" ref={holderRef} aria-hidden="true" />
+}
+
+function PublicPostCard({ post }) {
+  const images = post.images || []
+  return (
+    <M3eCard variant="filled" className="pub-post">
+      <div slot="content" className="pub-post-content">
+        <time className="pub-post-date" dateTime={post.created_at}>{formatDateTime(post.created_at)}</time>
+        {post.body && <p className="pub-post-body">{post.body}</p>}
+        {images.length > 0 && (
+          <div className={`pub-post-images count-${Math.min(images.length, 4)}`}>
+            {images.map((image) => (
+              <div className="pub-post-image" key={image.id}>
+                <img
+                  src={image.path}
+                  alt=""
+                  loading="lazy"
+                  onError={(e) => { e.currentTarget.style.display = 'none' }}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="pub-post-stats">
+          <span><M3eIcon variant="rounded" name="favorite" /> {post.likes ?? 0}</span>
+          <span><M3eIcon variant="rounded" name="chat_bubble" /> {post.comments ?? 0}</span>
+        </div>
+      </div>
+    </M3eCard>
+  )
+}
+
 export default function PublicProfilePage({ initialUsername = '' }) {
-  const [query, setQuery] = useState(initialUsername)
   const [profile, setProfile] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -74,7 +136,6 @@ export default function PublicProfilePage({ initialUsername = '' }) {
     setProfile(null)
     if (!username) {
       setSearched(false)
-      setError('Введите username пользователя')
       return
     }
     setBusy(true)
@@ -110,7 +171,6 @@ export default function PublicProfilePage({ initialUsername = '' }) {
     const onPop = () => {
       const path = window.location.pathname
       if (path === '/u' || path === '/u/') {
-        setQuery('')
         setProfile(null)
         setError('')
         setSearched(false)
@@ -119,7 +179,6 @@ export default function PublicProfilePage({ initialUsername = '' }) {
       if (path.startsWith('/u/')) {
         let name = path.slice(3)
         try { name = decodeURIComponent(name) } catch { /* keep raw */ }
-        setQuery(name)
         load(name, { updateUrl: false })
       }
     }
@@ -127,17 +186,13 @@ export default function PublicProfilePage({ initialUsername = '' }) {
     return () => window.removeEventListener('popstate', onPop)
   }, [load])
 
-  const submit = (event) => {
-    if (event) event.preventDefault()
-    load(query)
-  }
-
   const nameMarks = profile
     ? (profile.badges || []).filter((b) => /\/(Verified|MaxVerified)\.png$/i.test(b))
     : []
   const otherBadges = profile
     ? (profile.badges || []).filter((b) => !/\/(Verified|MaxVerified)\.png$/i.test(b))
     : []
+  const posts = profile?.posts_list || []
 
   return (
     <div className="pub-page">
@@ -148,45 +203,6 @@ export default function PublicProfilePage({ initialUsername = '' }) {
         <a className="pub-home" href="/">← На главную</a>
       </header>
 
-      <M3eCard variant="filled" className="pub-search-card">
-        <div slot="content" className="pub-search">
-          <div className="panel-head">
-            <M3eIcon variant="rounded" name="person_search" />
-            <h2>Публичный профиль</h2>
-          </div>
-          <p className="muted pub-hint">
-            Введите username пользователя, чтобы открыть его профиль. Показываются только открытые профили.
-          </p>
-          <form className="pub-form" onSubmit={submit}>
-            <label className="acct-field" htmlFor="pub-username">
-              <span>Username</span>
-              <input
-                id="pub-username"
-                className="acct-input"
-                type="text"
-                value={query}
-                placeholder="например, nikiya"
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck="false"
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </label>
-            <M3eButton
-              variant="filled"
-              size="medium"
-              shape="round"
-              type="button"
-              disabled={busy}
-              onClick={submit}
-            >
-              <M3eIcon slot="leading" variant="rounded" name="search" />
-              Открыть профиль
-            </M3eButton>
-          </form>
-        </div>
-      </M3eCard>
-
       {error && (
         <M3eCallout variant="error" className="pub-error">
           <span slot="label">Ошибка</span>{error}
@@ -196,7 +212,7 @@ export default function PublicProfilePage({ initialUsername = '' }) {
       {busy && <p className="muted pub-loading">Загрузка профиля…</p>}
 
       {!busy && !searched && !error && (
-        <p className="muted pub-empty">Введите username — профиль появится здесь.</p>
+        <p className="muted pub-empty">Укажите username в адресе страницы: /u/username</p>
       )}
 
       {!busy && profile && (
@@ -241,12 +257,24 @@ export default function PublicProfilePage({ initialUsername = '' }) {
               <div><b>{profile.following ?? 0}</b><span>подписок</span></div>
             </div>
 
-            <p className="muted pub-note">
-              Публикации в публичном профиле не показываются.
-              {formatDate(profile.created_at) ? ` На Kittee Plus с ${formatDate(profile.created_at)}.` : ''}
-            </p>
+            {formatDate(profile.created_at) && (
+              <p className="muted pub-note">На Kittee Plus с {formatDate(profile.created_at)}.</p>
+            )}
           </div>
         </M3eCard>
+      )}
+
+      {!busy && profile && (
+        <section className="pub-posts" aria-label="Публикации">
+          {posts.length > 0 ? (
+            posts.map((post) => <PublicPostCard key={post.id} post={post} />)
+          ) : (
+            <div className="pub-no-posts">
+              <EmptyPostsAnimation />
+              <p>опаньки у пользователя нету публикаций! жалко что мы не можем попросить его написать пост</p>
+            </div>
+          )}
+        </section>
       )}
     </div>
   )

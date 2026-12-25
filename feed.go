@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"log"
 	"math"
 	"net/http"
@@ -225,6 +226,65 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 		"posts":  page,
 		"limit":  limit,
 		"offset": offset,
+	})
+}
+
+// handleDeletePost удаляет публикацию автора. Чужие публикации удалить нельзя —
+// для модерации есть DELETE /api/v1/admin/posts/{id}.
+func (s *server) handleDeletePost(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(userIDKey).(int64)
+	postID, ok := pathID(r, "id")
+	if !ok {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid post id")
+		return
+	}
+	ctx := r.Context()
+	var ownerID int64
+	err := s.pool.QueryRow(ctx, `SELECT user_id FROM posts WHERE id = $1`, postID).Scan(&ownerID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		jsonErr(w, http.StatusNotFound, "not_found", "post not found")
+		return
+	}
+	if err != nil {
+		log.Printf("delete post lookup: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not load post")
+		return
+	}
+	if ownerID != userID {
+		jsonErr(w, http.StatusForbidden, "forbidden", "only the author can delete this post")
+		return
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not delete post")
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	tag, err := tx.Exec(ctx, `DELETE FROM posts WHERE id = $1 AND user_id = $2`, postID, userID)
+	if err != nil {
+		log.Printf("delete post: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not delete post")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		jsonErr(w, http.StatusNotFound, "not_found", "post not found")
+		return
+	}
+	var actioned int64
+	if repTag, repErr := tx.Exec(ctx, `
+		UPDATE reports SET status = 'actioned', reviewed_at = now(), reviewed_by = NULL
+		WHERE target_type = 'post' AND target_id = $1 AND status <> 'actioned'`, postID); repErr == nil {
+		actioned = repTag.RowsAffected()
+	}
+	if err := tx.Commit(ctx); err != nil {
+		log.Printf("delete post commit: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not delete post")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status": "ok", "id": postID, "reports_actioned": actioned,
 	})
 }
 
