@@ -95,6 +95,7 @@ func (s *server) handleRecommendations(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now()
 	posts := []recommendedPost{}
+	visibleAuthors := make(map[int64]bool)
 	for rows.Next() {
 		var rp recommendedPost
 		p := &rp.feedPost
@@ -107,6 +108,19 @@ func (s *server) handleRecommendations(w http.ResponseWriter, r *http.Request) {
 			&p.Likes, &p.Comments, &p.Liked, &p.GroupID, &p.GroupName,
 			&imageCount, &following, &rp.affinityLikes, &rp.affinityComments,
 		); err != nil {
+			continue
+		}
+		allowed, seen := visibleAuthors[p.Author.ID]
+		if !seen {
+			var perr error
+			allowed, perr = s.canViewPosts(r.Context(), userID, p.Author.ID)
+			if perr != nil {
+				log.Printf("recommendations privacy: %v", perr)
+				allowed = false
+			}
+			visibleAuthors[p.Author.ID] = allowed
+		}
+		if !allowed {
 			continue
 		}
 		p.Author.Badges = badgePaths(admin, moder, verifica, maxed, account)

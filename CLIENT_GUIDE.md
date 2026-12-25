@@ -303,10 +303,14 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
   "who_can_message_first": "request",
   "who_can_friend_request": "all",
   "who_can_comment": "all",
+  "who_can_view_posts": "all",
+  "profile_type": "public",
   "options": {
     "who_can_message_first": ["all", "request", "nobody"],
     "who_can_friend_request": ["all", "friends_of_friends", "nobody"],
-    "who_can_comment": ["all", "friends", "nobody"]
+    "who_can_comment": ["all", "friends", "nobody"],
+    "who_can_view_posts": ["all", "friends", "friends_of_friends"],
+    "profile_type": ["public", "private"]
   }
 }
 ```
@@ -317,7 +321,9 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
 {
   "who_can_message_first": "nobody",
   "who_can_friend_request": "friends_of_friends",
-  "who_can_comment": "friends"
+  "who_can_comment": "friends",
+  "who_can_view_posts": "friends",
+  "profile_type": "public"
 }
 ```
 
@@ -334,6 +340,19 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
 | `who_can_comment` | `all` | Все |
 | | `friends` | Друзья |
 | | `nobody` | Никто |
+| `who_can_view_posts` | `all` | Все |
+| | `friends` | Друзья |
+| | `friends_of_friends` | Друзья друзей |
+| `profile_type` | `public` | Открытый |
+| | `private` | Закрытый |
+
+Поведение:
+- `who_can_view_posts` ограничивает видимость постов автора в ленте, публичной ленте,
+  рекомендациях и `GET /api/v1/users/{id}/posts` (`403 posts_private`, если доступ закрыт).
+  Свои посты автор видит всегда.
+- `profile_type: "private"` скрывает профиль и посты от всех, кроме друзей:
+  `GET /api/v1/users/{id}/profile` вернёт `403 profile_private`, посты не попадут в ленты
+  и рекомендации. Друзья и сам владелец видят профиль как обычно.
 
 ---
 

@@ -43,6 +43,14 @@ func (s *server) handleProfile(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid user id")
 		return
 	}
+	if allowed, err := s.canViewProfile(r.Context(), viewerID, targetID); err != nil {
+		log.Printf("profile privacy: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not check privacy")
+		return
+	} else if !allowed {
+		jsonErr(w, http.StatusForbidden, "profile_private", "профиль закрыт: доступ только для друзей")
+		return
+	}
 	var p profileResponse
 	var admin, moder, verifica, maxed, account bool
 	err := s.pool.QueryRow(r.Context(), `
@@ -80,6 +88,14 @@ func (s *server) handleUserPosts(w http.ResponseWriter, r *http.Request) {
 	targetID, ok := pathID(r, "id")
 	if !ok {
 		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid user id")
+		return
+	}
+	if allowed, err := s.canViewPosts(r.Context(), viewerID, targetID); err != nil {
+		log.Printf("user posts privacy: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not check privacy")
+		return
+	} else if !allowed {
+		jsonErr(w, http.StatusForbidden, "posts_private", "автор ограничил доступ к постам")
 		return
 	}
 	rows, err := s.pool.Query(r.Context(), `

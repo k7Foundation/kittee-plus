@@ -130,6 +130,7 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 
 	posts := []feedPost{}
+	visibleAuthors := make(map[int64]bool)
 	for rows.Next() {
 		var post feedPost
 		var admin, moder, verifica, maxed, account bool
@@ -140,6 +141,18 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 			&post.Likes, &post.Comments, &post.Liked, &post.GroupID, &post.GroupName,
 		); err != nil {
 			log.Printf("feed scan: %v", err)
+			continue
+		}
+		allowed, seen := visibleAuthors[post.Author.ID]
+		if !seen {
+			allowed, err = s.canViewPosts(r.Context(), userID, post.Author.ID)
+			if err != nil {
+				log.Printf("feed privacy: %v", err)
+				allowed = false
+			}
+			visibleAuthors[post.Author.ID] = allowed
+		}
+		if !allowed {
 			continue
 		}
 		post.Author.Badges = badgePaths(admin, moder, verifica, maxed, account)

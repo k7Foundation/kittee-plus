@@ -137,6 +137,13 @@ API: `GET /api/v1/privacy` возвращает текущие значения 
   При `request` не-друг получает `403 chat_request_required` (нужно `POST /api/v1/chats` с `type: "request"`).
 - **Кто может добавить в друзья первым** (`who_can_friend_request`): `all`, `friends_of_friends`, `nobody`.
 - **Кто может комментировать** (`who_can_comment`): `all`, `friends`, `nobody`.
+- **Кто видит мои посты** (`who_can_view_posts`): `all` (Все), `friends` (Друзья),
+  `friends_of_friends` (Друзья друзей). Ограничение применяется в ленте, публичной ленте,
+  рекомендациях и `GET /api/v1/users/{id}/posts`; свои посты автор видит всегда.
+- **Тип профиля** (`profile_type`): `public` (Открытый) или `private` (Закрытый — профиль
+  и посты видны только друзьям). Для закрытого профиля `GET /api/v1/users/{id}/profile`
+  возвращает `403 profile_private`, а посты скрываются из лент/рекомендаций и отдают
+  `403 posts_private` в `/users/{id}/posts`.
 
 ## Флаг KV (официальный инстанс)
 
