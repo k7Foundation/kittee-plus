@@ -216,6 +216,12 @@ server {
         proxy_pass http://127.0.0.1:8494/config;
     }
 
+    # Страница подтверждения почты (лендинг сам вызывает /api/v1/verify)
+    location = /verify {
+        try_files /landing/index.html =404;
+        add_header Cache-Control "no-store, no-cache, must-revalidate";
+    }
+
     location /api/ {
         proxy_pass http://127.0.0.1:8494;
         proxy_set_header Host $host;

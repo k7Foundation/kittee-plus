@@ -27,7 +27,11 @@ function displayName(u) {
 export default function App() {
   const [stats, setStats] = useState(null)
   const [error, setError] = useState('')
-  const [accountOpen, setAccountOpen] = useState(false)
+  const [accountOpen, setAccountOpen] = useState(() => {
+    if (typeof window === 'undefined') return false
+    const params = new URLSearchParams(window.location.search)
+    return params.has('token') || window.location.pathname === '/verify'
+  })
 
   useEffect(() => {
     if (!accountOpen) return

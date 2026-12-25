@@ -234,15 +234,22 @@ export default function AccountManager({ onClose }) {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     const verifyToken = params.get('token')
-    if (!verifyToken) return
+    const onVerifyPage = window.location.pathname === '/verify'
+    if (!verifyToken) {
+      if (onVerifyPage) {
+        setError('Ссылка подтверждения неполная: отсутствует токен')
+        window.history.replaceState({}, '', '/')
+      }
+      return
+    }
     api(`/verify?token=${encodeURIComponent(verifyToken)}`, { auth: false })
       .then(() => {
         setNotice('Почта подтверждена — теперь можно войти')
-        window.history.replaceState({}, '', window.location.pathname)
+        window.history.replaceState({}, '', '/')
       })
       .catch((e) => {
         setError(e.message)
-        window.history.replaceState({}, '', window.location.pathname)
+        window.history.replaceState({}, '', '/')
       })
   }, [])
 
