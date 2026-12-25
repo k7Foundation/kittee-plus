@@ -268,7 +268,7 @@ m3e-button.account-corner-btn {
 }
 
 /* Public profile page /u/ */
-.pub-page { --pub-radius: 28px; max-width: 900px; margin: 0 auto; padding: 28px 20px 56px; display: grid; gap: 20px; }
+.pub-page { --pub-radius: 24px; max-width: 900px; margin: 0 auto; padding: 28px 20px 56px; display: grid; gap: 20px; }
 .pub-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .pub-card { border-radius: var(--pub-radius); --m3e-card-container-color: #161f36; }
 .pub-card [slot="content"] { padding: 0; overflow: hidden; }
