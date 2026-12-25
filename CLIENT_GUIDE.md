@@ -268,7 +268,9 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
 
 ### Профиль и лента
 
-- `GET /api/v1/me` — свой профиль (`id`, `login`, `email`, `email_verified`, `is_bot`, `bot_kind`, `badges`, `banner`).
+- `GET /api/v1/me` — свой профиль (`id`, `login`, `display_name`, `email`, `email_verified`, `is_bot`, `bot_kind`, `badges`, `banner`).
+- `PATCH /api/v1/me` — изменить отображаемое имя: `{"display_name": "Имя"}` (1–64 символа).
+- `POST /api/v1/me/password` — сменить пароль: `{"current_password": "...", "new_password": "..."}` (новый — минимум 8 символов).
 - `GET /api/v1/feed?limit=20&offset=0` — лента.
 - `GET /api/v1/feed/public?limit=20&offset=0` — публичная лента без авторизации.
 - `GET /api/v1/recommendations?limit=20&offset=0` — умная лента; у постов есть `score` и `reasons`.

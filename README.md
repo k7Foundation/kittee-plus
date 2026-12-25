@@ -99,7 +99,8 @@ curl http://127.0.0.1:8494/config
 
 С авторизацией (`Authorization: Bearer <token>`):
 
-- `GET /api/v1/me`, `POST /api/v1/posts`;
+- `GET /api/v1/me`, `PATCH /api/v1/me` (`{"display_name": "..."}`), `POST /api/v1/me/password` (`{"current_password": "...", "new_password": "..."}`);
+- `POST /api/v1/posts`;
 - `GET /api/v1/feed`, `POST|DELETE /api/v1/posts/{id}/like`;
 - `POST /api/v1/upload`, `POST /api/v1/avatar`, `POST /api/v1/banner`;
 - `GET /api/v1/users/{id}/profile`, `GET /api/v1/users/{id}/posts`, `POST|DELETE /api/v1/users/{id}/follow`;

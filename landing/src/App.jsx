@@ -9,6 +9,7 @@ import { M3eDivider } from '@m3e/react/divider'
 import { M3eIcon } from '@m3e/react/icon'
 import { M3eList, M3eListItem } from '@m3e/react/list'
 import { M3eTheme } from '@m3e/react/theme'
+import AccountManager from './AccountManager.jsx'
 
 const GITHUB = 'https://github.com/k7Foundation/kittee-plus'
 
@@ -26,6 +27,19 @@ function displayName(u) {
 export default function App() {
   const [stats, setStats] = useState(null)
   const [error, setError] = useState('')
+  const [accountOpen, setAccountOpen] = useState(false)
+
+  useEffect(() => {
+    if (!accountOpen) return
+    const onKey = (e) => { if (e.key === 'Escape') setAccountOpen(false) }
+    window.addEventListener('keydown', onKey)
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.body.style.overflow = prev
+    }
+  }, [accountOpen])
 
   useEffect(() => {
     let active = true
@@ -40,6 +54,27 @@ export default function App() {
 
   return (
     <M3eTheme color="#7C8CFF" scheme="dark" strong-focus motion="expressive">
+      <M3eButton
+        variant="filled"
+        size="medium"
+        shape="round"
+        className="account-corner-btn"
+        aria-label="Менеджер аккаунта"
+        title="Менеджер аккаунта"
+        onClick={() => setAccountOpen(true)}
+      >
+        <M3eIcon slot="leading" variant="rounded" name="manage_accounts" />
+        Аккаунт
+      </M3eButton>
+
+      {accountOpen && (
+        <div className="account-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setAccountOpen(false) }}>
+          <div className="account-drawer" role="dialog" aria-modal="true" aria-label="Менеджер аккаунта">
+            <AccountManager onClose={() => setAccountOpen(false)} />
+          </div>
+        </div>
+      )}
+
       <div className="page">
         <M3eCard variant="filled" className="hero">
           <div slot="content" className="hero-content">

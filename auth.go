@@ -503,20 +503,21 @@ func (s *server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 
 func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 	userID := r.Context().Value(userIDKey).(int64)
-	var email, login string
+	var email, login, displayName string
 	var emailVerified, isBot, kv bool
 	var botKind *string
 	var admin, moder, verifica, maxed, kitteeAccount, advancedBanner bool
 	var banner, avatarURL *string
 	err := s.pool.QueryRow(r.Context(), `
-		SELECT COALESCE(u.email, ''), ltrim(u.username, '@'), u.email_verified, COALESCE(u.avatar_url, '/assets/noavatar.png'), COALESCE(u.is_bot, false), u.bot_kind,
+		SELECT COALESCE(u.email, ''), ltrim(u.username, '@'), COALESCE(u.displayusername, ltrim(u.username, '@')),
+		       u.email_verified, COALESCE(u.avatar_url, '/assets/noavatar.png'), COALESCE(u.is_bot, false), u.bot_kind,
 		       COALESCE(a.is_admin, false), COALESCE(a.is_moder, false),
 		       COALESCE(a.verifica, false), COALESCE(a.maxed_verifica, false),
 		       COALESCE(a.kittee_account, false), COALESCE(a.have_advanced_banner, false),
 		       a.banner, `+s.kvExpr("u")+`
 		FROM users u LEFT JOIN advcusers a ON a.user_id = u.id
 		WHERE u.id = $1`, userID).
-		Scan(&email, &login, &emailVerified, &avatarURL, &isBot, &botKind, &admin, &moder, &verifica, &maxed, &kitteeAccount, &advancedBanner, &banner, &kv)
+		Scan(&email, &login, &displayName, &emailVerified, &avatarURL, &isBot, &botKind, &admin, &moder, &verifica, &maxed, &kitteeAccount, &advancedBanner, &banner, &kv)
 	if err != nil {
 		log.Printf("me query: %v", err)
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not load profile")
@@ -544,6 +545,7 @@ func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"id":               userID,
 		"email":            email,
 		"login":            login,
+		"display_name":     displayName,
 		"email_verified":   emailVerified,
 		"is_bot":           isBot,
 		"bot_kind":         botKind,
@@ -555,6 +557,77 @@ func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"advanced_banner":  advancedBanner,
 		"banner":           banner,
 	})
+}
+
+func (s *server) handleMeUpdate(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(userIDKey).(int64)
+	var req struct {
+		DisplayName *string `json:"display_name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	if req.DisplayName == nil {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "display_name is required")
+		return
+	}
+	name := strings.TrimSpace(*req.DisplayName)
+	if name == "" || len([]rune(name)) > 64 {
+		jsonErr(w, http.StatusBadRequest, "invalid_display_name", "display_name must be 1-64 characters")
+		return
+	}
+	tag, err := s.pool.Exec(r.Context(), `
+		UPDATE users SET displayusername = $2, name = $3, updated_at = now() WHERE id = $1`, userID, name, name)
+	if err != nil {
+		log.Printf("me update: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not update profile")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		jsonErr(w, http.StatusNotFound, "not_found", "user not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "display_name": name})
+}
+
+func (s *server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(userIDKey).(int64)
+	var req struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	if len(req.NewPassword) < 8 {
+		jsonErr(w, http.StatusBadRequest, "weak_password", "new password must be at least 8 characters")
+		return
+	}
+	var currentHash string
+	if err := s.pool.QueryRow(r.Context(), `
+		SELECT COALESCE(password, '') FROM users WHERE id = $1`, userID).Scan(&currentHash); err != nil {
+		log.Printf("password change lookup: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not load account")
+		return
+	}
+	if !verifyPassword(currentHash, req.CurrentPassword) {
+		jsonErr(w, http.StatusBadRequest, "invalid_current_password", "current password is incorrect")
+		return
+	}
+	newHash, err := hashPassword(req.NewPassword, passwordIterations(s.cfg))
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not hash password")
+		return
+	}
+	if _, err := s.pool.Exec(r.Context(), `
+		UPDATE users SET password = $2, updated_at = now() WHERE id = $1`, userID, newHash); err != nil {
+		log.Printf("password change update: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not change password")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 type createPostRequest struct {
