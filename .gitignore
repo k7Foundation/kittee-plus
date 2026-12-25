@@ -5,6 +5,12 @@ variba.plist
 # Frontend is a stub — Kittee Plus is mobile-only now
 frontend/
 
+# Локальные документы конкретного инстанса (в репозитории только примеры *.example.md)
+/privacy.md
+/PRIVACY.md
+/terms.md
+/TERMS.md
+
 # Compiled binaries and editor/OS junk
 /kitteeplusapi
 /kitteeplus

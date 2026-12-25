@@ -3,13 +3,17 @@ package main
 import (
 	_ "embed"
 	"net/http"
+	"os"
+	"strings"
 )
 
-//go:embed PRIVACY.md
-var privacyPolicyMarkdown string
+// Для нового инстанса без собственных документов отдаём шаблоны-заглушки.
+//
+//go:embed privacy.example.md
+var privacyExampleMarkdown string
 
-//go:embed TERMS.md
-var termsOfUseMarkdown string
+//go:embed terms.example.md
+var termsExampleMarkdown string
 
 const legalUpdatedAt = "2026-12-25"
 
@@ -22,6 +26,17 @@ type legalDocument struct {
 	Content   string `json:"content,omitempty"`
 }
 
+// readLegalFile берёт текст из локального файла инстанса (privacy.md / PRIVACY.md),
+// который не хранится в Git, и откатывается на пример, если файла нет.
+func readLegalFile(candidates []string, fallback string) string {
+	for _, name := range candidates {
+		if b, err := os.ReadFile(name); err == nil && strings.TrimSpace(string(b)) != "" {
+			return string(b)
+		}
+	}
+	return fallback
+}
+
 func legalDocuments() map[string]legalDocument {
 	return map[string]legalDocument{
 		"privacy": {
@@ -30,7 +45,7 @@ func legalDocuments() map[string]legalDocument {
 			Format:    "markdown",
 			UpdatedAt: legalUpdatedAt,
 			URL:       "/api/v1/legal/privacy",
-			Content:   privacyPolicyMarkdown,
+			Content:   readLegalFile([]string{"privacy.md", "PRIVACY.md"}, privacyExampleMarkdown),
 		},
 		"terms": {
 			ID:        "terms",
@@ -38,7 +53,7 @@ func legalDocuments() map[string]legalDocument {
 			Format:    "markdown",
 			UpdatedAt: legalUpdatedAt,
 			URL:       "/api/v1/legal/terms",
-			Content:   termsOfUseMarkdown,
+			Content:   readLegalFile([]string{"terms.md", "TERMS.md"}, termsExampleMarkdown),
 		},
 	}
 }
