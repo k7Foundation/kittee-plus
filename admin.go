@@ -386,21 +386,23 @@ func (s *server) handleAdminUserUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 type adminPost struct {
-	ID           int64      `json:"id"`
-	UserID       int64      `json:"user_id"`
-	AuthorLogin  string     `json:"author_login"`
-	AuthorName   *string    `json:"author_name"`
-	AvatarURL    string     `json:"author_avatar_url"`
-	Body         string     `json:"body"`
-	BodyHTML     string     `json:"body_html"`
-	CreatedAt    time.Time  `json:"created_at"`
-	AIGenerated  bool       `json:"ai_generated"`
-	Likes        int64      `json:"likes"`
-	Comments     int64      `json:"comments"`
-	Images       int64      `json:"images"`
-	Hidden       bool       `json:"hidden"`
-	HiddenReason *string    `json:"hidden_reason"`
-	HiddenAt     *time.Time `json:"hidden_at"`
+	ID              int64             `json:"id"`
+	UserID          int64             `json:"user_id"`
+	AuthorLogin     string            `json:"author_login"`
+	AuthorName      *string           `json:"author_name"`
+	AvatarURL       string            `json:"author_avatar_url"`
+	Body            string            `json:"body"`
+	BodyHTML        string            `json:"body_html"`
+	ClientCommand   map[string]string `json:"client_command,omitempty"`
+	MarkdownEnabled bool              `json:"markdown_enabled"`
+	CreatedAt       time.Time         `json:"created_at"`
+	AIGenerated     bool              `json:"ai_generated"`
+	Likes           int64             `json:"likes"`
+	Comments        int64             `json:"comments"`
+	Images          int64             `json:"images"`
+	Hidden          bool              `json:"hidden"`
+	HiddenReason    *string           `json:"hidden_reason"`
+	HiddenAt        *time.Time        `json:"hidden_at"`
 }
 
 // handleAdminCreatePost публикует пост от имени администратора из веб-панели.
@@ -411,6 +413,7 @@ func (s *server) handleAdminCreatePost(w http.ResponseWriter, r *http.Request) {
 		Body        string  `json:"body"`
 		ImageIDs    []int64 `json:"image_ids"`
 		AIGenerated bool    `json:"ai_generated"`
+		Markdown    *bool   `json:"markdown"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
@@ -433,6 +436,11 @@ func (s *server) handleAdminCreatePost(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[id] = true
 	}
+	clientCommand, handled := clientUpdateForPost(body)
+	markdownEnabled := true
+	if req.Markdown != nil {
+		markdownEnabled = *req.Markdown
+	}
 
 	ctx := r.Context()
 	tx, err := s.pool.Begin(ctx)
@@ -445,8 +453,8 @@ func (s *server) handleAdminCreatePost(w http.ResponseWriter, r *http.Request) {
 	var postID int64
 	var createdAt time.Time
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO posts (user_id, body, ai_generated) VALUES ($1, $2, $3)
-		RETURNING id, created_at`, adminID, body, req.AIGenerated).Scan(&postID, &createdAt); err != nil {
+		INSERT INTO posts (user_id, body, ai_generated, markdown_enabled) VALUES ($1, $2, $3, $4)
+		RETURNING id, created_at`, adminID, body, req.AIGenerated, markdownEnabled).Scan(&postID, &createdAt); err != nil {
 		log.Printf("admin create post: %v", err)
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not create post")
 		return
@@ -471,10 +479,45 @@ func (s *server) handleAdminCreatePost(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not create post")
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{
-		"id": postID, "user_id": adminID, "body": body, "body_html": RenderMarkdown(body),
+	response := map[string]any{
+		"id": postID, "user_id": adminID, "body": body, "body_html": renderPostBody(body, markdownEnabled),
 		"created_at":   createdAt,
 		"ai_generated": req.AIGenerated, "image_ids": req.ImageIDs,
+		"markdown_enabled": markdownEnabled,
+	}
+	if handled {
+		response["client_command"] = clientCommand
+	}
+	writeJSON(w, http.StatusCreated, response)
+}
+
+// handleAdminPostPreview рендерит Markdown для предпросмотра в админ-панели.
+// Текст не сохраняется и не публикуется.
+func (s *server) handleAdminPostPreview(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Body     string `json:"body"`
+		Markdown *bool  `json:"markdown"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	body := strings.TrimSpace(req.Body)
+	if body == "" || len(body) > 10_000 {
+		jsonErr(w, http.StatusBadRequest, "invalid_body", "body must be 1-10000 characters")
+		return
+	}
+	clientCommand, handled := clientUpdateForPost(body)
+	markdownEnabled := true
+	if req.Markdown != nil {
+		markdownEnabled = *req.Markdown
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"html":             renderPostBody(body, markdownEnabled),
+		"body":             body,
+		"client_command":   clientCommand,
+		"client_handled":   handled,
+		"markdown_enabled": markdownEnabled,
 	})
 }
 
@@ -507,7 +550,7 @@ func (s *server) handleAdminPosts(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.pool.Query(r.Context(), `
 		SELECT p.id, p.user_id, COALESCE(ltrim(u.username, '@'), ''),
 		       u.displayusername, COALESCE(u.avatar_url, '/assets/noavatar.png'),
-		       p.body, p.created_at, p.ai_generated,
+		       p.body, p.created_at, p.ai_generated, p.markdown_enabled,
 		       (SELECT count(*) FROM post_likes l WHERE l.post_id = p.id),
 		       (SELECT count(*) FROM comments c WHERE c.post_id = p.id),
 		       (SELECT count(*) FROM post_images i WHERE i.post_id = p.id),
@@ -526,12 +569,13 @@ func (s *server) handleAdminPosts(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var p adminPost
 		if err := rows.Scan(&p.ID, &p.UserID, &p.AuthorLogin, &p.AuthorName, &p.AvatarURL,
-			&p.Body, &p.CreatedAt, &p.AIGenerated, &p.Likes, &p.Comments, &p.Images,
+			&p.Body, &p.CreatedAt, &p.AIGenerated, &p.MarkdownEnabled, &p.Likes, &p.Comments, &p.Images,
 			&p.Hidden, &p.HiddenReason, &p.HiddenAt); err != nil {
 			log.Printf("admin posts scan: %v", err)
 			continue
 		}
-		p.BodyHTML = RenderMarkdown(p.Body)
+		p.BodyHTML = renderPostBody(p.Body, p.MarkdownEnabled)
+		p.ClientCommand, _ = clientUpdateForPost(p.Body)
 		items = append(items, p)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

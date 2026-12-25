@@ -387,6 +387,32 @@ body: "**Жирный** и `code`"
 body_html: "<p><strong>Жирный</strong> и <code>code</code></p>"
 ```
 
+### Markdown-флаг и кнопка обновления
+
+`POST /api/v1/posts` и `POST /api/v1/admin/posts` принимают опциональный
+`markdown` (boolean, по умолчанию `true`). Если `false`, `body` показывается
+как plain text: `body_html` содержит тот же текст с переносами строк, но без
+разметки. В ответе и в лентах/профилях есть `markdown_enabled`. В админ-панели
+есть переключатель Markdown: выключенный не рендерит разметку; если ввести
+синтаксис Markdown, он включается автоматически.
+
+Шорткод `@#@Client/Update` можно писать прямо в посте; регистр не важен,
+`@#@client/update` тоже работает. В `body_html` он заменяется на кнопку:
+
+```html
+<button type="button" class="client-update-button"
+  data-client-update-command="Client/Update"
+  data-shortcode="@#@client/update"
+  data-version="1.2.3" data-url="https://example.com/update">Обновить клиент</button>
+```
+
+Исходный шорткод остаётся в `body` и в `data-shortcode`; ответ/ленты/профили/
+админка включают `client_command` (`command`, `version`, `url`, `title`,
+`shortcode`), если шорткод есть. Кнопка/шорткод в посте не рассылает уведомления
+всем — для рассылки используйте `POST /api/v1/admin/client-commands`. Клиент по
+`client_command` или `data-shortcode` запускает проверку обновлений; не
+исполняйте произвольный код и не открывайте URL автоматически.
+
 ---
 
 ### Чаты
@@ -850,7 +876,8 @@ REST-дубль: `GET /api/v1/notifications?limit=30&offset=0` (возвраща
 - [ ] Лента/рекомендации: лента строго по дате; рекомендации учитывают автора с большим числом просмотров (`author_watch`).
 - [ ] Подписки: `POST/DELETE /api/v1/users/{id}/subscribe`, списки subscribers/subscriptions, mutual -> друзья, обработка `200`/`400`/`401`/`404`.
 - [ ] Настройки конфиденциальности читаются и сохраняются через `/api/v1/privacy`.
-- [ ] Markdown в постах: `body` + `body_html`, raw HTML не исполняется, ленты/профили отдают `body_html`.
+- [ ] Markdown в постах: `body` + `body_html`, флаг `markdown`/`markdown_enabled`, переключатель с авто-включением, raw HTML не исполняется, ленты/профили отдают `body_html`.
+- [ ] Шорткод `@#@client/update` в посте рендерится кнопкой (регистр не важен), отдаёт `client_command`; админская команда рассылает уведомления всем.
 - [ ] Админ отправляет `Client/Update`; клиент показывает кнопку обновления по WS/REST уведомлению и парсит шорткод.
 - [ ] Забаненный/заглушённый пишет в поддержку; апелляция на бан только для баненого; админ отвечает/снимает бан, пользователь видит ответ и статус.
 - [ ] Создание MCP-токена (`POST /api/v1/mcp/tokens`) и его отзыв.

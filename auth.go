@@ -732,6 +732,7 @@ type createPostRequest struct {
 	ImageIDs    []int64 `json:"image_ids"`
 	GroupID     *int64  `json:"group_id"`
 	AIGenerated bool    `json:"ai_generated"`
+	Markdown    *bool   `json:"markdown"`
 }
 
 func (s *server) handleCreatePost(w http.ResponseWriter, r *http.Request) {
@@ -759,19 +760,25 @@ func (s *server) handleCreatePost(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, "invalid_body", "body must be 1-10000 characters")
 		return
 	}
+	if len(req.ImageIDs) > 4 {
+		jsonErr(w, http.StatusBadRequest, "too_many_images", "up to 4 images per post")
+		return
+	}
+	clientCommand, handled := clientUpdateForPost(body)
+	markdownEnabled := true
+	if req.Markdown != nil {
+		markdownEnabled = *req.Markdown
+	}
 	var postID int64
 	var createdAt time.Time
 	err := s.pool.QueryRow(r.Context(), `
-		INSERT INTO posts (user_id, body, group_id, ai_generated) VALUES ($1, $2, $3, $4) RETURNING id, created_at`,
-		userID, body, req.GroupID, req.AIGenerated).
+		INSERT INTO posts (user_id, body, group_id, ai_generated, markdown_enabled)
+		VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at`,
+		userID, body, req.GroupID, req.AIGenerated, markdownEnabled).
 		Scan(&postID, &createdAt)
 	if err != nil {
 		log.Printf("create post: %v", err)
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not create post")
-		return
-	}
-	if len(req.ImageIDs) > 4 {
-		jsonErr(w, http.StatusBadRequest, "too_many_images", "up to 4 images per post")
 		return
 	}
 	for _, imageID := range req.ImageIDs {
@@ -779,9 +786,14 @@ func (s *server) handleCreatePost(w http.ResponseWriter, r *http.Request) {
 			UPDATE post_images SET post_id = $1
 			WHERE id = $2 AND uploader_id = $3 AND post_id IS NULL`, postID, imageID, userID)
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{
-		"id": postID, "user_id": userID, "body": body, "body_html": RenderMarkdown(body),
-		"created_at":   createdAt,
-		"ai_generated": req.AIGenerated,
-	})
+	response := map[string]any{
+		"id": postID, "user_id": userID, "body": body, "body_html": renderPostBody(body, markdownEnabled),
+		"created_at":       createdAt,
+		"ai_generated":     req.AIGenerated,
+		"markdown_enabled": markdownEnabled,
+	}
+	if handled {
+		response["client_command"] = clientCommand
+	}
+	writeJSON(w, http.StatusCreated, response)
 }

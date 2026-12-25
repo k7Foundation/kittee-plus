@@ -134,14 +134,16 @@ func (s *server) handleProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 type publicProfilePost struct {
-	ID          int64       `json:"id"`
-	Body        string      `json:"body"`
-	BodyHTML    string      `json:"body_html"`
-	CreatedAt   time.Time   `json:"created_at"`
-	AIGenerated bool        `json:"ai_generated"`
-	Likes       int64       `json:"likes"`
-	Comments    int64       `json:"comments"`
-	Images      []feedImage `json:"images"`
+	ID              int64             `json:"id"`
+	Body            string            `json:"body"`
+	BodyHTML        string            `json:"body_html"`
+	ClientCommand   map[string]string `json:"client_command,omitempty"`
+	MarkdownEnabled bool              `json:"markdown_enabled"`
+	CreatedAt       time.Time         `json:"created_at"`
+	AIGenerated     bool              `json:"ai_generated"`
+	Likes           int64             `json:"likes"`
+	Comments        int64             `json:"comments"`
+	Images          []feedImage       `json:"images"`
 }
 
 type publicProfileResponse struct {
@@ -242,7 +244,7 @@ func (s *server) handlePublicProfile(w http.ResponseWriter, r *http.Request) {
 	p.PostsList = []publicProfilePost{}
 
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT p.id, p.body, p.created_at, p.ai_generated,
+		SELECT p.id, p.body, p.created_at, p.ai_generated, p.markdown_enabled,
 		       (SELECT count(*) FROM post_likes l WHERE l.post_id=p.id),
 		       (SELECT count(*) FROM comments c WHERE c.post_id=p.id)
 		FROM posts p WHERE p.user_id=$1 AND p.hidden = false ORDER BY p.created_at DESC LIMIT 50`, p.ID)
@@ -254,9 +256,10 @@ func (s *server) handlePublicProfile(w http.ResponseWriter, r *http.Request) {
 	postIDs := []int64{}
 	for rows.Next() {
 		var post publicProfilePost
-		if rows.Scan(&post.ID, &post.Body, &post.CreatedAt, &post.AIGenerated, &post.Likes, &post.Comments) == nil {
+		if rows.Scan(&post.ID, &post.Body, &post.CreatedAt, &post.AIGenerated, &post.MarkdownEnabled, &post.Likes, &post.Comments) == nil {
 			post.Images = []feedImage{}
-			post.BodyHTML = RenderMarkdown(post.Body)
+			post.ClientCommand, _ = clientUpdateForPost(post.Body)
+			post.BodyHTML = renderPostBody(post.Body, post.MarkdownEnabled)
 			p.PostsList = append(p.PostsList, post)
 			postIDs = append(postIDs, post.ID)
 		}
@@ -307,7 +310,7 @@ func (s *server) handleUserPosts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT p.id, p.body, p.created_at,
+		SELECT p.id, p.body, p.created_at, p.markdown_enabled,
 		       (SELECT count(*) FROM post_likes l WHERE l.post_id=p.id),
 		       (SELECT count(*) FROM comments c WHERE c.post_id=p.id)
 		FROM posts p WHERE p.user_id=$1 AND p.hidden = false ORDER BY p.created_at DESC LIMIT 50`, targetID)
@@ -321,11 +324,17 @@ func (s *server) handleUserPosts(w http.ResponseWriter, r *http.Request) {
 		var id, likes, comments int64
 		var body string
 		var created time.Time
-		if rows.Scan(&id, &body, &created, &likes, &comments) == nil {
-			items = append(items, map[string]any{
-				"id": id, "body": body, "body_html": RenderMarkdown(body),
+		var markdownEnabled bool
+		if rows.Scan(&id, &body, &created, &markdownEnabled, &likes, &comments) == nil {
+			item := map[string]any{
+				"id": id, "body": body, "body_html": renderPostBody(body, markdownEnabled),
 				"created_at": created, "likes": likes, "comments": comments,
-			})
+				"markdown_enabled": markdownEnabled,
+			}
+			if cmd, ok := clientUpdateForPost(body); ok {
+				item["client_command"] = cmd
+			}
+			items = append(items, item)
 		}
 	}
 	_ = viewerID

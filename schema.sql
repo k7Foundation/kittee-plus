@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS posts (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     ai_generated BOOLEAN NOT NULL DEFAULT FALSE,
+    markdown_enabled BOOLEAN NOT NULL DEFAULT TRUE,
     hidden       BOOLEAN NOT NULL DEFAULT FALSE,
     hidden_reason TEXT,
     hidden_at    TIMESTAMPTZ,

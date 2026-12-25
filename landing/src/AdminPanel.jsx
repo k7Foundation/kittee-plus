@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { M3eAvatar } from '@m3e/react/avatar'
 import { M3eButton } from '@m3e/react/button'
 import { M3eCallout } from '@m3e/react/callout'
@@ -10,6 +10,10 @@ const API = '/api/v1'
 const TOKEN_KEY = 'kitteeplus_token'
 const DEFAULT_AVATAR = '/assets/noavatar.png'
 const PAGE_SIZE = 25
+
+function detectsMarkdownSyntax(text) {
+  return /\*\*|__|~~|`{3,}|\n#{1,6} |\n[-*+] |\n\[[ x]\] |\n> |\n\|/.test(text)
+}
 
 const ERROR_TEXT = {
   unauthorized: 'Нужно войти в аккаунт',
@@ -199,6 +203,11 @@ export default function AdminPanel() {
   const [composeBody, setComposeBody] = useState('')
   const [composePhotos, setComposePhotos] = useState([])
   const [composeBusy, setComposeBusy] = useState(false)
+  const [previewHtml, setPreviewHtml] = useState('')
+  const [previewBusy, setPreviewBusy] = useState(false)
+  const [previewCommand, setPreviewCommand] = useState(null)
+  const [markdownEnabled, setMarkdownEnabled] = useState(true)
+  const previewSeq = useRef(0)
 
   const [commandForm, setCommandForm] = useState({ command: 'Client/Update', version: '', url: '', title: '', text: '' })
   const [commandBusy, setCommandBusy] = useState(false)
@@ -231,6 +240,42 @@ export default function AdminPanel() {
   const [supportDrafts, setSupportDrafts] = useState({})
 
   const clearMessages = () => { setError(''); setNotice('') }
+
+  useEffect(() => {
+    const body = composeBody.trim()
+    if (!body) {
+      previewSeq.current++
+      setPreviewHtml('')
+      setPreviewBusy(false)
+      setPreviewCommand(null)
+      return () => {}
+    }
+    const seq = ++previewSeq.current
+    const timer = setTimeout(async () => {
+      setPreviewBusy(true)
+      try {
+        const data = await api('/admin/posts/preview', {
+          method: 'POST',
+          body: { body, markdown: markdownEnabled },
+        })
+        if (seq === previewSeq.current) {
+          setPreviewHtml(data.html || '')
+          setPreviewCommand(data.client_command || null)
+        }
+      } catch (e) {
+        if (seq === previewSeq.current) {
+          setPreviewHtml('')
+          setPreviewCommand(null)
+        }
+      } finally {
+        if (seq === previewSeq.current) setPreviewBusy(false)
+      }
+    }, 400)
+    return () => {
+      clearTimeout(timer)
+      if (seq === previewSeq.current) previewSeq.current++
+    }
+  }, [composeBody, markdownEnabled])
 
   useEffect(() => {
     let active = true
@@ -528,6 +573,14 @@ export default function AdminPanel() {
     })
   }
 
+  const handleComposeChange = (value) => {
+    setComposeBody(value)
+    if (!markdownEnabled && detectsMarkdownSyntax(value)) {
+      setMarkdownEnabled(true)
+      setNotice('Markdown включён автоматически')
+    }
+  }
+
   const publishPost = async () => {
     clearMessages()
     const body = composeBody.trim()
@@ -548,7 +601,7 @@ export default function AdminPanel() {
       }
       await api('/admin/posts', {
         method: 'POST',
-        body: { body, image_ids: imageIds },
+        body: { body, image_ids: imageIds, markdown: markdownEnabled },
       })
       setComposeBody('')
       clearComposePhotos()
@@ -776,6 +829,10 @@ export default function AdminPanel() {
               </div>
               <p className="muted adm-hint">
                 Публикация появится в ленте от имени аккаунта {displayName(me)}. Можно прикрепить до 4 картинок.
+                Markdown поддерживается: **жирный**, *курсив*, списки, ссылки, код, таблицы, цитаты;
+                предпросмотр обновляется автоматически. Шорткод <code>@#@client/update</code>
+                (регистр не важен) рендерится как кнопка обновления. Переключатель Markdown
+                выключает разметку; если ввести разметку, она включится автоматически.
               </p>
               <textarea
                 className="adm-compose-text"
@@ -784,9 +841,43 @@ export default function AdminPanel() {
                 maxLength={10000}
                 value={composeBody}
                 disabled={composeBusy}
-                onChange={(e) => setComposeBody(e.target.value)}
+                onChange={(e) => handleComposeChange(e.target.value)}
               />
               <div className="adm-compose-counter">{composeBody.length} / 10000</div>
+
+              <div className="adm-toggle-row">
+                <button
+                  type="button"
+                  className={`adm-toggle ${markdownEnabled ? 'is-on' : ''}`}
+                  aria-pressed={markdownEnabled}
+                  onClick={() => setMarkdownEnabled((v) => !v)}
+                >
+                  <span className="adm-toggle-dot" />
+                  Markdown: {markdownEnabled ? 'вкл' : 'выкл'}
+                </button>
+                <span className="muted">
+                  {markdownEnabled ? 'Markdown рендерится в превью и в посте' : 'Текст без Markdown: разметка не применяется'}
+                </span>
+              </div>
+
+              <div className="adm-preview">
+                <div className="adm-preview-head">
+                  <strong>Предпросмотр</strong>
+                  {previewBusy && <span className="muted">обновление…</span>}
+                </div>
+                <div className="adm-preview-body adm-post-body-html">
+                  {previewHtml
+                    ? <div dangerouslySetInnerHTML={{ __html: previewHtml }} />
+                    : <span className="muted">Введите текст, чтобы увидеть отрендеренный Markdown.</span>}
+                </div>
+                {previewCommand && (
+                  <M3eCallout variant="info" className="adm-preview-callout">
+                    <span slot="label">Кнопка обновления</span>
+                    В посте появится кнопка; клиент получит параметры команды
+                    {previewCommand.version ? ` (версия ${previewCommand.version})` : ''}.
+                  </M3eCallout>
+                )}
+              </div>
 
               <div className="adm-compose-photos">
                 {composePhotos.map((item, index) => (
@@ -1184,7 +1275,11 @@ export default function AdminPanel() {
                     )}
                   </div>
                 </div>
-                <div className="adm-post-body">{p.body}</div>
+                <div className={p.body_html ? 'adm-post-body adm-post-body-html' : 'adm-post-body'}>
+                  {p.body_html
+                    ? <div dangerouslySetInnerHTML={{ __html: p.body_html }} />
+                    : p.body}
+                </div>
                 <div className="adm-post-meta muted">
                   <span>♥ {p.likes}</span>
                   <span>💬 {p.comments}</span>

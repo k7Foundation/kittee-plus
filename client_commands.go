@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -51,13 +52,16 @@ func buildClientShortcode(command, version, link string) string {
 	return clientUpdateShortcode + "?" + values.Encode()
 }
 
-// parseClientShortcode понимает @#@Client/Update и @#@Client/Update?version=..&url=..
-func parseClientShortcode(text string) (command, version, link string, ok bool) {
-	idx := strings.Index(text, clientUpdateShortcode)
-	if idx < 0 {
+// parseClientShortcodeToken разбирает уже вырезанный шорткод. Команда
+// распознаётся без учёта регистра: @#@client/update и @#@Client/Update —
+// одно и то же.
+func parseClientShortcodeToken(token string) (command, version, link string, ok bool) {
+	token = strings.TrimSpace(token)
+	marker := strings.ToLower(clientUpdateShortcode)
+	if !strings.HasPrefix(strings.ToLower(token), marker) {
 		return "", "", "", false
 	}
-	rest := text[idx+len(clientUpdateShortcode):]
+	rest := token[len(clientUpdateShortcode):]
 	if cut := strings.IndexAny(rest, " \t\r\n"); cut >= 0 {
 		rest = rest[:cut]
 	}
@@ -73,6 +77,22 @@ func parseClientShortcode(text string) (command, version, link string, ok bool) 
 		return "", "", "", false
 	}
 	return command, values.Get("version"), values.Get("url"), true
+}
+
+// parseClientShortcode понимает @#@Client/Update и @#@Client/Update?version=..&url=..
+// Поиск регистронезависимый.
+func parseClientShortcode(text string) (command, version, link string, ok bool) {
+	marker := strings.ToLower(clientUpdateShortcode)
+	idx := strings.Index(strings.ToLower(text), marker)
+	if idx < 0 {
+		return "", "", "", false
+	}
+	end := idx + len(clientUpdateShortcode)
+	rest := text[end:]
+	if cut := strings.IndexAny(rest, " \t\r\n"); cut >= 0 {
+		end += cut
+	}
+	return parseClientShortcodeToken(text[idx:end])
 }
 
 func normalizeAdminClientCommand(req adminClientCommandRequest) (adminClientCommand, string) {
@@ -104,13 +124,17 @@ func normalizeAdminClientCommand(req adminClientCommandRequest) (adminClientComm
 	}
 
 	full := buildClientShortcode(command, version, link)
-	if idx := strings.Index(text, clientUpdateShortcode); idx >= 0 {
-		after := text[idx+len(clientUpdateShortcode):]
+	lowerText := strings.ToLower(text)
+	marker := strings.ToLower(clientUpdateShortcode)
+	if idx := strings.Index(lowerText, marker); idx >= 0 {
+		end := idx + len(clientUpdateShortcode)
+		after := text[end:]
 		if cut := strings.IndexAny(after, " \t\r\n"); cut >= 0 {
 			after = after[:cut]
 		}
 		if strings.HasPrefix(after, "?") {
-			scCommand, scVersion, scURL, ok := parseClientShortcode(text)
+			token := text[idx : end+len(after)]
+			scCommand, scVersion, scURL, ok := parseClientShortcodeToken(token)
 			if !ok {
 				return adminClientCommand{}, "invalid_shortcode"
 			}
@@ -124,9 +148,9 @@ func normalizeAdminClientCommand(req adminClientCommandRequest) (adminClientComm
 				link = scURL
 			}
 			full = buildClientShortcode(command, version, link)
-			text = text[:idx] + full + text[idx+len(clientUpdateShortcode)+len(after):]
+			text = text[:idx] + full + text[end+len(after):]
 		} else {
-			text = text[:idx] + full + text[idx+len(clientUpdateShortcode):]
+			text = text[:idx] + full + text[end:]
 		}
 	} else {
 		if text == "" {
@@ -138,6 +162,87 @@ func normalizeAdminClientCommand(req adminClientCommandRequest) (adminClientComm
 		Command: command, Version: version, URL: link, Title: title,
 		Text: text, Shortcode: full,
 	}, ""
+}
+
+// parseClientUpdateFromText ищет валидный @#@Client/Update в произвольном тексте.
+func parseClientUpdateFromText(text string) (version, link string, ok bool) {
+	_, version, link, ok = parseClientShortcode(text)
+	return version, link, ok
+}
+
+// clientUpdateForPost возвращает параметры команды, если в посте есть валидный
+// шорткод @#@Client/Update (регистр не важен). Пост не меняется: шорткод
+// рендерится как кнопка в body_html, а параметры отдаются в client_command.
+func clientUpdateForPost(body string) (map[string]string, bool) {
+	version, link, ok := parseClientUpdateFromText(body)
+	if !ok {
+		return nil, false
+	}
+	return map[string]string{
+		"command":   "Client/Update",
+		"version":   version,
+		"url":       link,
+		"title":     "",
+		"shortcode": buildClientShortcode("Client/Update", version, link),
+	}, true
+}
+
+func (s *server) broadcastClientCommand(ctx context.Context, actorID int64, params map[string]string, message string) (int64, int64, error) {
+	paramsJSON, _ := json.Marshal(params)
+
+	var actorLogin, actorAvatar string
+	var actorAdmin, actorModer, actorVerifica, actorMaxed, actorAccount bool
+	if err := s.pool.QueryRow(ctx, `
+		SELECT ltrim(u.username, '@'), COALESCE(u.avatar_url, '/assets/noavatar.png'),
+		       COALESCE(a.is_admin,false), COALESCE(a.is_moder,false), COALESCE(a.verifica,false),
+		       COALESCE(a.maxed_verifica,false), COALESCE(a.kittee_account,false)
+		FROM users u LEFT JOIN advcusers a ON a.user_id = u.id
+		WHERE u.id = $1`, actorID).
+		Scan(&actorLogin, &actorAvatar, &actorAdmin, &actorModer, &actorVerifica, &actorMaxed, &actorAccount); err != nil {
+		return 0, 0, err
+	}
+	actorBadges := badgePaths(actorAdmin, actorModer, actorVerifica, actorMaxed, actorAccount)
+	actorIDPtr := actorID
+
+	rows, err := s.pool.Query(ctx, `
+		INSERT INTO notifications (user_id, actor_id, type, template, params, message)
+		SELECT u.id, $1, 'client_command', 'client_update', $2::jsonb, $3
+		FROM users u LEFT JOIN advcusers a ON a.user_id = u.id
+		WHERE u.is_active AND COALESCE(a.is_banned, false) = false AND COALESCE(u.is_bot, false) = false
+		RETURNING id, user_id, created_at`, actorID, string(paramsJSON), message)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+
+	count := int64(0)
+	var firstID int64
+	for rows.Next() {
+		var nID, recipientID int64
+		var createdAt time.Time
+		if err := rows.Scan(&nID, &recipientID, &createdAt); err != nil {
+			continue
+		}
+		if count == 0 {
+			firstID = nID
+		}
+		count++
+		if s.hub == nil {
+			continue
+		}
+		n := Notification{
+			ID: nID, Type: "client_command", Template: "client_update", Params: params,
+			ActorID: &actorIDPtr, ActorLogin: &actorLogin, ActorAvatarURL: &actorAvatar,
+			ActorBadges: actorBadges, Message: message, CreatedAt: createdAt,
+		}
+		if payload, err := json.Marshal(n); err == nil {
+			s.hub.sendToUser(recipientID, payload)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return firstID, count, err
+	}
+	return firstID, count, nil
 }
 
 func (s *server) handleAdminClientCommand(w http.ResponseWriter, r *http.Request) {
@@ -160,68 +265,17 @@ func (s *server) handleAdminClientCommand(w http.ResponseWriter, r *http.Request
 		"title":     cmd.Title,
 		"shortcode": cmd.Shortcode,
 	}
-	paramsJSON, _ := json.Marshal(params)
-
-	var actorLogin, actorAvatar string
-	var actorAdmin, actorModer, actorVerifica, actorMaxed, actorAccount bool
-	if err := s.pool.QueryRow(r.Context(), `
-		SELECT ltrim(u.username, '@'), COALESCE(u.avatar_url, '/assets/noavatar.png'),
-		       COALESCE(a.is_admin,false), COALESCE(a.is_moder,false), COALESCE(a.verifica,false),
-		       COALESCE(a.maxed_verifica,false), COALESCE(a.kittee_account,false)
-		FROM users u LEFT JOIN advcusers a ON a.user_id = u.id
-		WHERE u.id = $1`, adminID).
-		Scan(&actorLogin, &actorAvatar, &actorAdmin, &actorModer, &actorVerifica, &actorMaxed, &actorAccount); err != nil {
-		jsonErr(w, http.StatusInternalServerError, "internal", "could not load admin")
-		return
-	}
-
-	rows, err := s.pool.Query(r.Context(), `
-		INSERT INTO notifications (user_id, actor_id, type, template, params, message)
-		SELECT u.id, $1, 'client_command', 'client_update', $2::jsonb, $3
-		FROM users u LEFT JOIN advcusers a ON a.user_id = u.id
-		WHERE u.is_active AND COALESCE(a.is_banned, false) = false AND COALESCE(u.is_bot, false) = false
-		RETURNING id, user_id, created_at`, adminID, string(paramsJSON), cmd.Text)
+	firstID, notified, err := s.broadcastClientCommand(r.Context(), adminID, params, cmd.Text)
 	if err != nil {
-		log.Printf("admin client command insert: %v", err)
+		log.Printf("admin client command broadcast: %v", err)
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not create command")
 		return
-	}
-	defer rows.Close()
-
-	count := 0
-	var firstID int64
-	actorID := adminID
-	actorBadges := badgePaths(actorAdmin, actorModer, actorVerifica, actorMaxed, actorAccount)
-	for rows.Next() {
-		var nID, recipientID int64
-		var createdAt time.Time
-		if err := rows.Scan(&nID, &recipientID, &createdAt); err != nil {
-			continue
-		}
-		if count == 0 {
-			firstID = nID
-		}
-		count++
-		if s.hub == nil {
-			continue
-		}
-		n := Notification{
-			ID: nID, Type: "client_command", Template: "client_update", Params: params,
-			ActorID: &actorID, ActorLogin: &actorLogin, ActorAvatarURL: &actorAvatar,
-			ActorBadges: actorBadges, Message: cmd.Text, CreatedAt: createdAt,
-		}
-		if payload, err := json.Marshal(n); err == nil {
-			s.hub.sendToUser(recipientID, payload)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		log.Printf("admin client command rows: %v", err)
 	}
 
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"status":    "ok",
 		"id":        firstID,
-		"notified":  count,
+		"notified":  notified,
 		"command":   cmd.Command,
 		"version":   cmd.Version,
 		"url":       cmd.URL,

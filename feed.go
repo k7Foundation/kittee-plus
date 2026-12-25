@@ -26,20 +26,22 @@ type feedImage struct {
 }
 
 type feedPost struct {
-	ID          int64       `json:"id"`
-	Body        string      `json:"body"`
-	BodyHTML    string      `json:"body_html"`
-	CreatedAt   time.Time   `json:"created_at"`
-	AIGenerated bool        `json:"ai_generated"`
-	Author      feedAuthor  `json:"author"`
-	Likes       int64       `json:"likes"`
-	Comments    int64       `json:"comments"`
-	Liked       bool        `json:"liked"`
-	GroupID     *int64      `json:"group_id"`
-	GroupName   *string     `json:"group_name"`
-	Images      []feedImage `json:"images"`
-	Score       float64     `json:"score,omitempty"`
-	Reasons     []string    `json:"reasons,omitempty"`
+	ID              int64             `json:"id"`
+	Body            string            `json:"body"`
+	BodyHTML        string            `json:"body_html"`
+	ClientCommand   map[string]string `json:"client_command,omitempty"`
+	MarkdownEnabled bool              `json:"markdown_enabled"`
+	CreatedAt       time.Time         `json:"created_at"`
+	AIGenerated     bool              `json:"ai_generated"`
+	Author          feedAuthor        `json:"author"`
+	Likes           int64             `json:"likes"`
+	Comments        int64             `json:"comments"`
+	Liked           bool              `json:"liked"`
+	GroupID         *int64            `json:"group_id"`
+	GroupName       *string           `json:"group_name"`
+	Images          []feedImage       `json:"images"`
+	Score           float64           `json:"score,omitempty"`
+	Reasons         []string          `json:"reasons,omitempty"`
 }
 
 func badgePaths(admin, moder, verifica, maxed, account bool) []string {
@@ -77,7 +79,7 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 	var err error
 
 	rows, err = s.pool.Query(r.Context(), `
-		SELECT p.id, p.body, p.created_at, p.ai_generated,
+		SELECT p.id, p.body, p.created_at, p.ai_generated, p.markdown_enabled,
 		       u.id, ltrim(u.username, '@'), u.displayusername, COALESCE(u.avatar_url, '/assets/noavatar.png'),
 		       COALESCE(a.is_admin, false), COALESCE(a.is_moder, false),
 		       COALESCE(a.verifica, false), COALESCE(a.maxed_verifica, false),
@@ -106,7 +108,7 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 		var post feedPost
 		var admin, moder, verifica, maxed, account bool
 		if err := rows.Scan(
-			&post.ID, &post.Body, &post.CreatedAt, &post.AIGenerated,
+			&post.ID, &post.Body, &post.CreatedAt, &post.AIGenerated, &post.MarkdownEnabled,
 			&post.Author.ID, &post.Author.Login, &post.Author.DisplayName, &post.Author.AvatarURL,
 			&admin, &moder, &verifica, &maxed, &account,
 			&post.Likes, &post.Comments, &post.Liked, &post.GroupID, &post.GroupName,
@@ -131,7 +133,8 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 
 		// Лента строго хронологическая: created_at DESC, id DESC.
 		// Лайки, интересы и прошлые просмотры не переставляют посты местами.
-		post.BodyHTML = RenderMarkdown(post.Body)
+		post.ClientCommand, _ = clientUpdateForPost(post.Body)
+		post.BodyHTML = renderPostBody(post.Body, post.MarkdownEnabled)
 		posts = append(posts, post)
 	}
 	if offset > len(posts) {

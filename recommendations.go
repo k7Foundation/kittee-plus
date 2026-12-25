@@ -79,7 +79,7 @@ func (s *server) handleRecommendations(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT p.id, p.body, p.created_at,
+		SELECT p.id, p.body, p.created_at, p.ai_generated, p.markdown_enabled,
 		       u.id, ltrim(u.username, '@'), u.displayusername, COALESCE(u.avatar_url, '/assets/noavatar.png'),
 		       COALESCE(a.is_admin, false), COALESCE(a.is_moder, false),
 		       COALESCE(a.verifica, false), COALESCE(a.maxed_verifica, false),
@@ -117,7 +117,7 @@ func (s *server) handleRecommendations(w http.ResponseWriter, r *http.Request) {
 		var admin, moder, verifica, maxed, account, following bool
 		var imageCount int64
 		if err := rows.Scan(
-			&p.ID, &p.Body, &p.CreatedAt,
+			&p.ID, &p.Body, &p.CreatedAt, &p.AIGenerated, &p.MarkdownEnabled,
 			&p.Author.ID, &p.Author.Login, &p.Author.DisplayName, &p.Author.AvatarURL,
 			&admin, &moder, &verifica, &maxed, &account,
 			&p.Likes, &p.Comments, &p.Liked, &p.GroupID, &p.GroupName,
@@ -140,7 +140,8 @@ func (s *server) handleRecommendations(w http.ResponseWriter, r *http.Request) {
 		}
 		p.Author.Badges = badgePaths(admin, moder, verifica, maxed, account)
 		p.Images = []feedImage{}
-		p.BodyHTML = RenderMarkdown(p.Body)
+		p.ClientCommand, _ = clientUpdateForPost(p.Body)
+		p.BodyHTML = renderPostBody(p.Body, p.MarkdownEnabled)
 		reasons := []string{}
 
 		ageHours := now.Sub(p.CreatedAt).Hours()
