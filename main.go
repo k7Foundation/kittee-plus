@@ -317,6 +317,9 @@ func main() {
 
 	mux.HandleFunc("/api/privacy", s.withAuth(s.handlePrivacy))
 
+	mux.HandleFunc("GET /api/legal", s.handleLegal)
+	mux.HandleFunc("GET /api/legal/{doc}", s.handleLegalDocument)
+
 	mux.HandleFunc("/api/mcp/tokens", s.withAuth(s.handleMCPTokens))
 	mux.HandleFunc("DELETE /api/mcp/tokens/{id}", s.withAuth(s.handleMCPTokenRevoke))
 	mux.HandleFunc("/api/mcp/bots", s.withAuth(s.handleMCPBots))
