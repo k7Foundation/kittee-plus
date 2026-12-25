@@ -60,22 +60,26 @@ func (s *server) resolveUserRef(r *http.Request, raw string) (int64, bool) {
 }
 
 type profileResponse struct {
-	ID          int64     `json:"id"`
-	Login       string    `json:"login"`
-	Email       string    `json:"email"`
-	DisplayName *string   `json:"display_username"`
-	AvatarURL   *string   `json:"avatar_url"`
-	BannerURL   *string   `json:"banner_url"`
-	Badges      []string  `json:"badges"`
-	Followers   int64     `json:"followers"`
-	Following   int64     `json:"following"`
-	Posts       int64     `json:"posts"`
-	IsFollowing bool      `json:"is_following"`
-	IsSelf      bool      `json:"is_self"`
-	KV          bool      `json:"kv"`
-	OriginalKV  bool      `json:"original_kv_user"`
-	Migrated    bool      `json:"account_migrated"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID            int64     `json:"id"`
+	Login         string    `json:"login"`
+	Email         string    `json:"email"`
+	DisplayName   *string   `json:"display_username"`
+	AvatarURL     *string   `json:"avatar_url"`
+	BannerURL     *string   `json:"banner_url"`
+	Badges        []string  `json:"badges"`
+	Followers     int64     `json:"followers"`
+	Following     int64     `json:"following"`
+	Posts         int64     `json:"posts"`
+	IsFollowing   bool      `json:"is_following"`
+	Subscribers   int64     `json:"subscribers"`
+	Subscriptions int64     `json:"subscriptions"`
+	IsSubscribed  bool      `json:"is_subscribed"`
+	IsMutual      bool      `json:"is_mutual"`
+	IsSelf        bool      `json:"is_self"`
+	KV            bool      `json:"kv"`
+	OriginalKV    bool      `json:"original_kv_user"`
+	Migrated      bool      `json:"account_migrated"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 func (s *server) handleProfile(w http.ResponseWriter, r *http.Request) {
@@ -103,12 +107,13 @@ func (s *server) handleProfile(w http.ResponseWriter, r *http.Request) {
 		       (SELECT count(*) FROM followers f WHERE f.follower_id = u.id),
 		       (SELECT count(*) FROM posts p WHERE p.user_id = u.id),
 		       EXISTS (SELECT 1 FROM followers f WHERE f.follower_id = $2 AND f.followed_id = u.id),
+		       EXISTS (SELECT 1 FROM followers f WHERE f.follower_id = u.id AND f.followed_id = $2),
 		       `+s.kvExpr("u")+`
 		FROM users u LEFT JOIN advcusers a ON a.user_id = u.id WHERE u.id = $1`,
 		targetID, viewerID).
 		Scan(&p.ID, &p.Login, &p.Email, &p.DisplayName, &p.AvatarURL, &p.BannerURL, &p.CreatedAt,
 			&admin, &moder, &verifica, &maxed, &account,
-			&p.Followers, &p.Following, &p.Posts, &p.IsFollowing, &p.KV)
+			&p.Followers, &p.Following, &p.Posts, &p.IsFollowing, &p.IsMutual, &p.KV)
 	if errors.Is(err, pgx.ErrNoRows) {
 		jsonErr(w, http.StatusNotFound, "not_found", "user not found")
 		return
@@ -119,6 +124,9 @@ func (s *server) handleProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.Badges = badgePaths(admin, moder, verifica, maxed, account)
+	p.Subscribers = p.Followers
+	p.Subscriptions = p.Following
+	p.IsSubscribed = p.IsFollowing
 	p.IsSelf = viewerID == targetID
 	p.OriginalKV = p.KV
 	p.Migrated = p.KV
@@ -144,10 +152,39 @@ type publicProfileResponse struct {
 	Badges         []string            `json:"badges"`
 	Followers      int64               `json:"followers"`
 	Following      int64               `json:"following"`
+	Subscribers    int64               `json:"subscribers"`
+	Subscriptions  int64               `json:"subscriptions"`
+	IsSubscribed   bool                `json:"is_subscribed"`
+	IsMutual       bool                `json:"is_mutual"`
 	Posts          int64               `json:"posts"`
 	PostsList      []publicProfilePost `json:"posts_list"`
 	CreatedAt      time.Time           `json:"created_at"`
 	MigratedFromKV bool                `json:"migrated_from_kv"`
+}
+
+// optionalViewerID возвращает ID авторизованного пользователя для публичного
+// профиля или 0, если токена нет/он недействителен. Публичный профиль не
+// требует авторизации, но если передан Bearer-токен, показывает подписки.
+func (s *server) optionalViewerID(r *http.Request) int64 {
+	header := r.Header.Get("Authorization")
+	if !strings.HasPrefix(header, "Bearer ") {
+		return 0
+	}
+	token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+	if token == "" {
+		return 0
+	}
+	var userID int64
+	err := s.pool.QueryRow(r.Context(), `
+		SELECT u.id FROM users u
+		WHERE u.id = COALESCE(
+			(SELECT s.user_id FROM sessions s WHERE s.token_hash=$1 AND s.expires_at > now() LIMIT 1),
+			(SELECT t.user_id FROM mcp_tokens t WHERE t.token_hash=$1 AND t.revoked_at IS NULL LIMIT 1)
+		)`, hashToken(token)).Scan(&userID)
+	if err != nil {
+		return 0
+	}
+	return userID
 }
 
 // handlePublicProfile отдаёт публичный профиль по username без авторизации.
@@ -159,6 +196,7 @@ func (s *server) handlePublicProfile(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, "invalid_username", "invalid username")
 		return
 	}
+	viewerID := s.optionalViewerID(r)
 	var p publicProfileResponse
 	var admin, moder, verifica, maxed, account bool
 	var profileType string
@@ -172,16 +210,18 @@ func (s *server) handlePublicProfile(w http.ResponseWriter, r *http.Request) {
 		       (SELECT count(*) FROM followers f WHERE f.followed_id = u.id),
 		       (SELECT count(*) FROM followers f WHERE f.follower_id = u.id),
 		       (SELECT count(*) FROM posts p WHERE p.user_id = u.id),
+		       EXISTS (SELECT 1 FROM followers f WHERE f.follower_id = $2 AND f.followed_id = u.id),
+		       EXISTS (SELECT 1 FROM followers f WHERE f.follower_id = u.id AND f.followed_id = $2),
 		       COALESCE(ps.profile_type, 'public'),
 		       (`+s.kvExpr("u")+` AND COALESCE(u.created_at, u.updated_at, now()) < TIMESTAMP '2026-08-01')
 		FROM users u
 		LEFT JOIN advcusers a ON a.user_id = u.id
 		LEFT JOIN privacy_settings ps ON ps.user_id = u.id
 		WHERE u.id <> 0 AND lower(ltrim(u.username, '@')) = lower($1)
-		LIMIT 1`, username).
+		LIMIT 1`, username, viewerID).
 		Scan(&p.ID, &p.Login, &p.DisplayName, &p.AvatarURL, &p.BannerURL, &p.CreatedAt,
 			&admin, &moder, &verifica, &maxed, &account,
-			&p.Followers, &p.Following, &p.Posts, &profileType, &p.MigratedFromKV)
+			&p.Followers, &p.Following, &p.Posts, &p.IsSubscribed, &p.IsMutual, &profileType, &p.MigratedFromKV)
 	if errors.Is(err, pgx.ErrNoRows) {
 		jsonErr(w, http.StatusNotFound, "not_found", "user not found")
 		return
@@ -196,6 +236,8 @@ func (s *server) handlePublicProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.Badges = badgePaths(admin, moder, verifica, maxed, account)
+	p.Subscribers = p.Followers
+	p.Subscriptions = p.Following
 	p.PostsList = []publicProfilePost{}
 
 	rows, err := s.pool.Query(r.Context(), `

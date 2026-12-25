@@ -309,12 +309,34 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
 - `GET /api/v1/public/users/{username}` — публичный профиль по username без авторизации
   (`id`, `login`, `display_name`, `avatar_url`, `banner_url`, `badges`, `followers`, `following`,
   `posts` — количество публикаций, `posts_list` — до 50 последних публикаций с `id`, `body`,
-  `created_at`, `ai_generated`, `likes`, `comments`, `images`, `created_at`). Почта не возвращается;
+  `created_at`, `ai_generated`, `likes`, `comments`, `images`, `created_at`),
+  `subscribers`/`subscriptions` (те же числа, что `followers`/`following`),
+  `is_subscribed` и `is_mutual`. Если передан `Authorization: Bearer`, `is_subscribed`/`is_mutual`
+  отражают подписки текущего пользователя; без токена они `false`. Почта не возвращается;
   для закрытого профиля — `403 profile_private`. Страница лендинга: `/u/{username}` (если публикаций
   нет, показывается заглушка с Lottie-анимацией).
 - `GET /api/v1/recommendations?limit=20&offset=0` — умная лента; у постов есть `score` и `reasons`.
 - `GET /api/v1/users/{id}/profile`, `GET /api/v1/users/{id}/posts`.
+  В профиле дополнительно есть `subscribers`/`subscriptions` (те же числа, что
+  `followers`/`following`), `is_subscribed` (я подписан) и `is_mutual` (подписаны
+  друг на друга; не путать с статусом дружбы — друзья без взаимной подписки
+  дадут `is_mutual=false`).
 - `POST|DELETE /api/v1/users/{id}/follow`.
+- `POST|DELETE /api/v1/users/{id}/subscribe` — подписка/отписка. Это то же отношение,
+  что `follow` (данные и лента/рекомендации общие), но при взаимной подписке
+  автоматически создаётся/подтверждается дружба. Успех `200`:
+  `{"status":"ok","subscribed":true,"mutual":false,"subscribers":N}`.
+  `mutual=true` — оба подписаны друг на друга; тогда создаются/подтверждаются
+  дружба в обе стороны. Отписка `DELETE` возвращает `subscribed:false` и новый
+  `subscribers`; уже существующая дружба при отписке не удаляется.
+- `GET /api/v1/users/{id}/subscribers` — кто подписан на пользователя
+  (`id`, `login`, `display_name`, `avatar_url`, `badges`, `mutual`).
+- `GET /api/v1/users/{id}/subscriptions` — кому этот пользователь подписан.
+- `GET /api/v1/subscriptions` — мои подписки.
+- Алиасы: `GET /api/v1/users/{id}/followers` = subscribers,
+  `GET /api/v1/users/{id}/following` = subscriptions.
+- Ошибки: `401` без токена, `404` неизвестный пользователь, `400 bad_request`
+  при подписке на себя. Подписка на себя через `/follow` тоже запрещена.
 - `POST /api/v1/posts` — `{"body": "...", "image_ids": [1,2], "group_id": null, "ai_generated": false}`. Публикации создаются только из мобильного приложения Kittee: запросы из браузера (с заголовками `Origin`/`Referer`) получают `403` с `code: "posts_mobile_only"`.
 - `DELETE /api/v1/posts/{id}` — удалить собственную публикацию. Удалить чужой пост нельзя (`403 forbidden`). Вместе с постом удаляются его комментарии, лайки и картинки; открытые жалобы на пост помечаются `actioned`.
 - `POST|DELETE /api/v1/posts/{id}/like`.
@@ -580,7 +602,10 @@ MCP-токен привязан к аккаунту пользователя и 
 (с префиксом `@` или без; регистр не важен):
 
 - `GET /api/v1/users/{user}/profile`, `GET /api/v1/users/{user}/posts`,
-  `POST|DELETE /api/v1/users/{user}/follow` — в path можно передать и ID, и username.
+  `POST|DELETE /api/v1/users/{user}/follow`,
+  `POST|DELETE /api/v1/users/{user}/subscribe`,
+  `GET /api/v1/users/{user}/subscriptions`, `GET /api/v1/users/{user}/subscribers` —
+  в path можно передать и ID, и username.
 - `POST /api/v1/friends` — `{"user_id": 42}` или `{"user_id": "@name"}`.
 - `POST /api/v1/chats` — личный чат/запрос: `{"user_id": "@name"}`;
   групповой чат: `member_ids` может содержать и числа, и username.
@@ -666,6 +691,7 @@ REST-дубль: `GET /api/v1/notifications?limit=30&offset=0` (возвраща
 - [ ] Лента, публикация поста, лайк, комментарий, профиль.
 - [ ] Чаты: список, отправка сообщения, расшифрованный текст приходит как обычный.
 - [ ] Репорт: доступен из поста/комментария/пользователя/сообщения, отправляет `POST /api/v1/reports`, обрабатывает `201`/`400`/`401`.
+- [ ] Подписки: `POST/DELETE /api/v1/users/{id}/subscribe`, списки subscribers/subscriptions, mutual -> друзья, обработка `200`/`400`/`401`/`404`.
 - [ ] Настройки конфиденциальности читаются и сохраняются через `/api/v1/privacy`.
 - [ ] Создание MCP-токена (`POST /api/v1/mcp/tokens`) и его отзыв.
 - [ ] Создание бота (`POST /api/v1/mcp/bots`) и проверка работы с его токеном.

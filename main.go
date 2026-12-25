@@ -299,6 +299,13 @@ func main() {
 	mux.HandleFunc("GET /api/users/{id}/posts", s.withAuth(s.handleUserPosts))
 	mux.HandleFunc("POST /api/users/{id}/follow", s.withAuth(s.handleFollow))
 	mux.HandleFunc("DELETE /api/users/{id}/follow", s.withAuth(s.handleFollow))
+	mux.HandleFunc("POST /api/users/{id}/subscribe", s.withAuth(s.handleSubscribe))
+	mux.HandleFunc("DELETE /api/users/{id}/subscribe", s.withAuth(s.handleSubscribe))
+	mux.HandleFunc("GET /api/users/{id}/subscriptions", s.withAuth(s.handleUserSubscriptions))
+	mux.HandleFunc("GET /api/users/{id}/subscribers", s.withAuth(s.handleSubscribers))
+	mux.HandleFunc("GET /api/users/{id}/following", s.withAuth(s.handleUserSubscriptions))
+	mux.HandleFunc("GET /api/users/{id}/followers", s.withAuth(s.handleSubscribers))
+	mux.HandleFunc("GET /api/subscriptions", s.withAuth(s.handleSubscriptions))
 
 	mux.HandleFunc("GET /api/posts/{id}/comments", s.withAuth(s.handleComments))
 	mux.HandleFunc("POST /api/posts/{id}/comments", s.withAuth(s.handleComments))
