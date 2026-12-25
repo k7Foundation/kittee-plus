@@ -33,6 +33,7 @@ const TABS = [
   ['users', 'Пользователи', 'group'],
   ['posts', 'Публикации', 'article'],
   ['reports', 'Жалобы', 'flag'],
+  ['support', 'Обращения', 'support_agent'],
 ]
 
 const USER_FILTERS = [
@@ -52,6 +53,9 @@ const REPORT_STATUSES = [
 ]
 
 const REPORT_STATUS_LABEL = Object.fromEntries(REPORT_STATUSES)
+
+const SUPPORT_STATUS_LABEL = { open: 'Открыто', in_review: 'В работе', resolved: 'Закрыто', rejected: 'Отклонено' }
+const SUPPORT_KIND_LABEL = { contact: 'Обращение', ban_appeal: 'Оспаривание бана' }
 
 const TARGET_LABEL = {
   post: 'Публикация',
@@ -221,6 +225,11 @@ export default function AdminPanel() {
   const [reportsBusy, setReportsBusy] = useState(false)
   const [reportDeleteId, setReportDeleteId] = useState(null)
 
+  const [supportStatus, setSupportStatus] = useState('all')
+  const [supportMessages, setSupportMessages] = useState([])
+  const [supportBusy, setSupportBusy] = useState(false)
+  const [supportDrafts, setSupportDrafts] = useState({})
+
   const clearMessages = () => { setError(''); setNotice('') }
 
   useEffect(() => {
@@ -334,6 +343,48 @@ export default function AdminPanel() {
   useEffect(() => {
     if (authState === 'ok' && tab === 'reports') loadReports()
   }, [authState, tab, loadReports])
+
+  useEffect(() => {
+    if (authState === 'ok' && tab === 'support') loadSupportMessages()
+  }, [authState, tab, loadSupportMessages])
+
+  const loadSupportMessages = useCallback(async () => {
+    setSupportBusy(true)
+    try {
+      const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: '0', status: supportStatus })
+      const data = await api(`/admin/support-messages?${params.toString()}`)
+      setSupportMessages(data.messages || [])
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setSupportBusy(false)
+    }
+  }, [supportStatus])
+
+  const replySupport = (id) => {
+    const body = (supportDrafts[id] || '').trim()
+    if (!body) {
+      setError('Введите текст ответа')
+      return
+    }
+    runAction(async () => {
+      await api(`/admin/support-messages/${id}/reply`, { method: 'POST', body: { body } })
+      setSupportDrafts((prev) => {
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
+      await loadSupportMessages()
+    }, 'Ответ отправлен')
+  }
+
+  const resolveSupport = (id, status, unban) => {
+    if (unban && !window.confirm('Снять бан и закрыть апелляцию?')) return
+    runAction(async () => {
+      await api(`/admin/support-messages/${id}/resolve`, { method: 'POST', body: { status, unban } })
+      await loadSupportMessages()
+    }, status === 'resolved' ? 'Обращение закрыто' : 'Обращение отклонено')
+  }
 
   const runAction = async (fn, successMessage) => {
     clearMessages()
@@ -1274,6 +1325,88 @@ export default function AdminPanel() {
             onChange={(next) => { clearMessages(); setReportOffset(next) }}
             busy={reportsBusy}
           />
+        </div>
+      )}
+
+      {tab === 'support' && (
+        <div className="adm-panel">
+          <div className="adm-toolbar">
+            <label className="acct-field adm-filter" htmlFor="adm-support-status">
+              <span>Статус обращений</span>
+              <select id="adm-support-status" className="acct-input acct-select" value={supportStatus}
+                onChange={(e) => { clearMessages(); setSupportStatus(e.target.value); loadSupportMessages() }}>
+                <option value="all">Все</option>
+                <option value="open">Открытые</option>
+                <option value="in_review">В работе</option>
+                <option value="resolved">Закрытые</option>
+                <option value="rejected">Отклонённые</option>
+              </select>
+            </label>
+            <M3eButton variant="tonal" size="small" shape="round" disabled={supportBusy}
+              onClick={() => { clearMessages(); loadSupportMessages() }}>
+              <M3eIcon slot="leading" variant="rounded" name="refresh" />
+              Обновить
+            </M3eButton>
+          </div>
+
+          <div className="adm-list-head">
+            <h2>Обращения</h2>
+            <span className="muted adm-count">{supportMessages.length}</span>
+          </div>
+          {supportBusy && <p className="muted">Загрузка обращений…</p>}
+          {!supportBusy && supportMessages.length === 0 && <p className="muted adm-empty">Обращений нет.</p>}
+          <div className="adm-list">
+            {supportMessages.map((m) => (
+              <article className="adm-report adm-support" key={m.id}>
+                <div className="adm-report-head">
+                  <div className="adm-row-title">
+                    <strong>#{m.id} · {SUPPORT_KIND_LABEL[m.kind] || m.kind}</strong>
+                    <span className={`adm-status adm-status-${m.status}`}>
+                      {SUPPORT_STATUS_LABEL[m.status] || m.status}
+                    </span>
+                  </div>
+                  <span className="muted adm-report-date">{formatDate(m.created_at)}</span>
+                </div>
+                <div className="adm-report-target">
+                  <Avatar url={m.avatar_url} size={32} />
+                  <span>@{m.login} · ID {m.user_id}
+                    {m.is_banned ? ' · забанен' : ''}{m.is_muted ? ' · заглушён' : ''}
+                  </span>
+                </div>
+                <div className="adm-report-reason"><b>Текст:</b> {m.body}</div>
+                {m.admin_reply && (
+                  <div className="adm-report-details">
+                    <b>Ответ администратора:</b> {m.admin_reply}
+                    {m.admin_reply_at && <span className="muted"> · {formatDate(m.admin_reply_at)}</span>}
+                  </div>
+                )}
+                {m.resolved_at && <div className="muted">Закрыто: {formatDate(m.resolved_at)}</div>}
+                <div className="adm-support-actions">
+                  <input className="acct-input" placeholder="Ответ администратору..."
+                    value={supportDrafts[m.id] || ''}
+                    onChange={(e) => setSupportDrafts((prev) => ({ ...prev, [m.id]: e.target.value }))} />
+                  <M3eButton variant="filled" size="small" shape="round" disabled={actionBusy}
+                    onClick={() => replySupport(m.id)}>
+                    Ответить
+                  </M3eButton>
+                  {m.kind === 'ban_appeal' && (
+                    <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy}
+                      onClick={() => resolveSupport(m.id, 'resolved', true)}>
+                      Снять бан и закрыть
+                    </M3eButton>
+                  )}
+                  <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy}
+                    onClick={() => resolveSupport(m.id, 'resolved', false)}>
+                    Закрыть
+                  </M3eButton>
+                  <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy}
+                    onClick={() => resolveSupport(m.id, 'rejected', false)}>
+                    Отклонить
+                  </M3eButton>
+                </div>
+              </article>
+            ))}
+          </div>
         </div>
       )}
     </div>

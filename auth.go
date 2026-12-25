@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/mail"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -449,42 +450,66 @@ func (s *server) handleDoINeedToVerifyEmail(w http.ResponseWriter, r *http.Reque
 	})
 }
 
+func (s *server) authenticateBearer(w http.ResponseWriter, r *http.Request) (userID int64, banned bool, bannedReason *string, ok bool) {
+	header := r.Header.Get("Authorization")
+	if !strings.HasPrefix(header, "Bearer ") {
+		jsonErr(w, http.StatusUnauthorized, "unauthorized", "Bearer token required")
+		return 0, false, nil, false
+	}
+	token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+	if token == "" {
+		jsonErr(w, http.StatusUnauthorized, "unauthorized", "Bearer token required")
+		return 0, false, nil, false
+	}
+
+	var isBot bool
+	err := s.pool.QueryRow(r.Context(), `
+		SELECT u.id, COALESCE(a.is_banned, false), a.banned_reason, COALESCE(u.is_bot, false)
+		FROM users u
+		LEFT JOIN advcusers a ON a.user_id = u.id
+		WHERE u.id = COALESCE(
+			(SELECT s.user_id FROM sessions s WHERE s.token_hash = $1 AND s.expires_at > now() LIMIT 1),
+			(SELECT t.user_id FROM mcp_tokens t WHERE t.token_hash = $1 AND t.revoked_at IS NULL LIMIT 1)
+		)`, hashToken(token)).
+		Scan(&userID, &banned, &bannedReason, &isBot)
+	if errors.Is(err, pgx.ErrNoRows) {
+		jsonErr(w, http.StatusUnauthorized, "invalid_session", "session is invalid or expired")
+		return 0, false, nil, false
+	}
+	if err != nil {
+		log.Printf("auth query: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not authenticate")
+		return 0, false, nil, false
+	}
+	// Отмечаем использование MCP/бот-токена (для обычных сессий — 0 строк).
+	_, _ = s.pool.Exec(r.Context(), `UPDATE mcp_tokens SET last_used_at = now() WHERE token_hash = $1 AND revoked_at IS NULL`, hashToken(token))
+	return userID, banned, bannedReason, true
+}
+
+// isSelfProfileOrMe разрешает забаненному читать только свой профиль/мейл.
+func isSelfProfileOrMe(path string, userID int64) bool {
+	p := strings.TrimPrefix(path, "/api/v1")
+	p = strings.TrimPrefix(p, "/api")
+	if p == "/me" {
+		return true
+	}
+	const prefix = "/users/"
+	if !strings.HasPrefix(p, prefix) || !strings.HasSuffix(p, "/profile") {
+		return false
+	}
+	raw := strings.TrimSuffix(strings.TrimPrefix(p, prefix), "/profile")
+	raw = strings.TrimPrefix(raw, "@")
+	id, err := strconv.ParseInt(raw, 10, 64)
+	return err == nil && id == userID
+}
+
 func (s *server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		header := r.Header.Get("Authorization")
-		if !strings.HasPrefix(header, "Bearer ") {
-			jsonErr(w, http.StatusUnauthorized, "unauthorized", "Bearer token required")
+		userID, banned, bannedReason, ok := s.authenticateBearer(w, r)
+		if !ok {
 			return
 		}
-		token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
-		if token == "" {
-			jsonErr(w, http.StatusUnauthorized, "unauthorized", "Bearer token required")
-			return
-		}
-
-		var userID int64
-		var isBot bool
-		var banned bool
-		var bannedReason *string
-		err := s.pool.QueryRow(r.Context(), `
-			SELECT u.id, COALESCE(a.is_banned, false), a.banned_reason, COALESCE(u.is_bot, false)
-			FROM users u
-			LEFT JOIN advcusers a ON a.user_id = u.id
-			WHERE u.id = COALESCE(
-				(SELECT s.user_id FROM sessions s WHERE s.token_hash = $1 AND s.expires_at > now() LIMIT 1),
-				(SELECT t.user_id FROM mcp_tokens t WHERE t.token_hash = $1 AND t.revoked_at IS NULL LIMIT 1)
-			)`, hashToken(token)).
-			Scan(&userID, &banned, &bannedReason, &isBot)
-		if errors.Is(err, pgx.ErrNoRows) {
-			jsonErr(w, http.StatusUnauthorized, "invalid_session", "session is invalid or expired")
-			return
-		}
-		if err != nil {
-			log.Printf("auth query: %v", err)
-			jsonErr(w, http.StatusInternalServerError, "internal", "could not authenticate")
-			return
-		}
-		if banned {
+		if banned && !isSelfProfileOrMe(r.URL.Path, userID) {
 			reason := "account is banned"
 			if bannedReason != nil && *bannedReason != "" {
 				reason = *bannedReason
@@ -492,9 +517,19 @@ func (s *server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 			jsonErr(w, http.StatusForbidden, "account_banned", reason)
 			return
 		}
-		// Отмечаем использование MCP/бот-токена (для обычных сессий — 0 строк).
-		_, _ = s.pool.Exec(r.Context(), `UPDATE mcp_tokens SET last_used_at = now() WHERE token_hash = $1 AND revoked_at IS NULL`, hashToken(token))
+		ctx := context.WithValue(r.Context(), userIDKey, userID)
+		next(w, r.WithContext(ctx))
+	}
+}
 
+// withAuthAllowBanned нужен для поддержки/апелляций: забаненному разрешено
+// писать админам и читать историю обращений, но не постить/писать в чаты.
+func (s *server) withAuthAllowBanned(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, _, _, ok := s.authenticateBearer(w, r)
+		if !ok {
+			return
+		}
 		ctx := context.WithValue(r.Context(), userIDKey, userID)
 		next(w, r.WithContext(ctx))
 	}
@@ -506,6 +541,9 @@ func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 	var emailVerified, isBot, kv bool
 	var botKind *string
 	var admin, moder, verifica, maxed, kitteeAccount, advancedBanner bool
+	var isBanned, isMuted bool
+	var bannedReason, mutedReason *string
+	var mutedUntil *time.Time
 	var banner, avatarURL *string
 	err := s.pool.QueryRow(r.Context(), `
 		SELECT COALESCE(u.email, ''), ltrim(u.username, '@'), COALESCE(u.displayusername, ltrim(u.username, '@')),
@@ -513,10 +551,14 @@ func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(a.is_admin, false), COALESCE(a.is_moder, false),
 		       COALESCE(a.verifica, false), COALESCE(a.maxed_verifica, false),
 		       COALESCE(a.kittee_account, false), COALESCE(a.have_advanced_banner, false),
+		       COALESCE(a.is_banned, false), a.banned_reason,
+		       COALESCE(a.muted, false), a.muted_until, a.muted_reason,
 		       a.banner, `+s.kvExpr("u")+`
 		FROM users u LEFT JOIN advcusers a ON a.user_id = u.id
 		WHERE u.id = $1`, userID).
-		Scan(&email, &login, &displayName, &emailVerified, &avatarURL, &isBot, &botKind, &admin, &moder, &verifica, &maxed, &kitteeAccount, &advancedBanner, &banner, &kv)
+		Scan(&email, &login, &displayName, &emailVerified, &avatarURL, &isBot, &botKind, &admin, &moder, &verifica, &maxed, &kitteeAccount, &advancedBanner,
+			&isBanned, &bannedReason, &isMuted, &mutedUntil, &mutedReason,
+			&banner, &kv)
 	if err != nil {
 		log.Printf("me query: %v", err)
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not load profile")
@@ -555,6 +597,11 @@ func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"avatar_url":       avatarURL,
 		"badges":           badges,
 		"is_admin":         admin,
+		"is_banned":        isBanned,
+		"banned_reason":    bannedReason,
+		"is_muted":         isMuted,
+		"muted_until":      mutedUntil,
+		"muted_reason":     mutedReason,
 		"advanced_banner":  advancedBanner,
 		"banner":           banner,
 	})

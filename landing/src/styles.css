@@ -172,6 +172,9 @@ m3e-avatar.avatar img { width: 100%; height: 100%; object-fit: cover; display: b
   gap: 2px; font-family: inherit; font-size: 11px;
 }
 .acct-list { background: transparent; }
+.acct-textarea { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--md-sys-color-outline-variant); background: var(--md-sys-color-surface-container); color: var(--md-sys-color-on-surface); font: inherit; line-height: 1.4; resize: vertical; }
+.acct-support-item { align-items: flex-start; }
+.acct-support-content { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .acct-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .acct-section-head h3 { margin: 0; }
 .acct-segmented { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -309,6 +312,15 @@ m3e-button.account-corner-btn {
 .pub-post-content { display: grid; gap: 12px; padding: 20px 22px; }
 .pub-post-date { font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
 .pub-post-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.55; }
+.pub-post-body-html { white-space: normal; }
+.pub-post-body-html p { margin: 0 0 8px; }
+.pub-post-body-html ul, .pub-post-body-html ol { margin: 0 0 8px 20px; }
+.pub-post-body-html blockquote { margin: 0 0 8px; padding-left: 12px; border-left: 3px solid var(--md-sys-color-outline-variant); }
+.pub-post-body-html pre { overflow: auto; padding: 10px 12px; border-radius: 12px; background: var(--md-sys-color-surface-container); }
+.pub-post-body-html code { font-family: ui-monospace, SFMono-Regular, monospace; }
+.pub-post-body-html table { border-collapse: collapse; margin: 0 0 8px; }
+.pub-post-body-html th, .pub-post-body-html td { border: 1px solid var(--md-sys-color-outline-variant); padding: 4px 8px; }
+.pub-post-body-html img { max-width: 100%; height: auto; }
 .pub-post-images { display: grid; gap: 8px; }
 .pub-post-images:not(.count-1) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .pub-post-image { border-radius: var(--pub-radius); overflow: hidden; background: var(--md-sys-color-surface-container-high); }
@@ -449,6 +461,8 @@ m3e-button.account-corner-btn {
 .adm-compose-counter { justify-self: end; margin-top: -6px; font-size: 11px; color: var(--md-sys-color-on-surface-variant); }
 .adm-form { display: grid; gap: 12px; }
 .adm-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.adm-support-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.adm-support-actions .acct-input { flex: 1 1 260px; }
 @media (max-width: 760px) {
   .adm-form-grid { grid-template-columns: 1fr; }
 }

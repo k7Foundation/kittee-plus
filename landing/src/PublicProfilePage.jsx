@@ -101,7 +101,11 @@ function PublicPostCard({ post }) {
     <M3eCard variant="filled" className="pub-post">
       <div slot="content" className="pub-post-content">
         <time className="pub-post-date" dateTime={post.created_at}>{formatDateTime(post.created_at)}</time>
-        {post.body && <p className="pub-post-body">{post.body}</p>}
+        {post.body_html ? (
+          <div className="pub-post-body pub-post-body-html" dangerouslySetInnerHTML={{ __html: post.body_html }} />
+        ) : post.body ? (
+          <p className="pub-post-body">{post.body}</p>
+        ) : null}
         {images.length > 0 && (
           <div className={`pub-post-images count-${Math.min(images.length, 4)}`}>
             {images.map((image) => (

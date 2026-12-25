@@ -46,6 +46,8 @@ const OPTION_LABELS = {
   private: 'Закрытый',
 }
 
+const SUPPORT_STATUS_LABEL = { open: 'Открыто', in_review: 'В работе', resolved: 'Закрыто', rejected: 'Отклонено' }
+
 const DEFAULT_OPTIONS = {
   who_can_message_first: ['all', 'request', 'nobody'],
   who_can_friend_request: ['all', 'friends_of_friends', 'nobody'],
@@ -172,6 +174,10 @@ export default function AccountManager({ onClose }) {
 
   const [privacy, setPrivacy] = useState(null)
   const [privacyOptions, setPrivacyOptions] = useState(DEFAULT_OPTIONS)
+  const [supportMessages, setSupportMessages] = useState([])
+  const [supportLoading, setSupportLoading] = useState(false)
+  const [supportContact, setSupportContact] = useState('')
+  const [supportAppeal, setSupportAppeal] = useState('')
   const [subscriptions, setSubscriptions] = useState([])
   const [subscribers, setSubscribers] = useState([])
   const [subscriptionMode, setSubscriptionMode] = useState('subscriptions')
@@ -211,6 +217,9 @@ export default function AccountManager({ onClose }) {
     setProfile(null)
     setPrivacy(null)
     setPosts([])
+    setSupportMessages([])
+    setSupportContact('')
+    setSupportAppeal('')
     setSubscriptions([])
     setSubscribers([])
     setSubscriptionMode('subscriptions')
@@ -283,6 +292,16 @@ export default function AccountManager({ onClose }) {
           setError(e.message)
         } finally {
           setSubscriptionLoading(false)
+        }
+      } else if (activeTab === 'support') {
+        setSupportLoading(true)
+        try {
+          const data = await api('/support/messages?limit=50')
+          setSupportMessages(data.messages || [])
+        } catch (e) {
+          setError(e.message)
+        } finally {
+          setSupportLoading(false)
         }
       } else if (activeTab === 'privacy') {
         const data = await api('/privacy')
@@ -434,6 +453,28 @@ export default function AccountManager({ onClose }) {
       })
       if (data.options) setPrivacyOptions({ ...DEFAULT_OPTIONS, ...data.options })
     }, 'Настройки приватности сохранены')
+  }
+
+  const sendSupportMessage = async (endpoint, text, successMessage) => {
+    const body = text.trim()
+    if (!body) {
+      setError('Введите сообщение')
+      return
+    }
+    clearMessages()
+    setBusy(true)
+    try {
+      await api(endpoint, { method: 'POST', body: { body } })
+      if (endpoint === '/support/contact') setSupportContact('')
+      else setSupportAppeal('')
+      setNotice(successMessage)
+      const data = await api('/support/messages?limit=50')
+      setSupportMessages(data.messages || [])
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setBusy(false)
+    }
   }
 
   const createToken = () => {
@@ -656,6 +697,7 @@ export default function AccountManager({ onClose }) {
                 ['posts', 'Публикации', 'article'],
                 ['subscriptions', 'Подписки', 'group'],
                 ['privacy', 'Приватность', 'lock'],
+                ['support', 'Поддержка', 'help'],
                 ['mcp', 'MCP-токены', 'key'],
               ].map(([key, label, icon]) => (
                 <M3eButton
@@ -849,6 +891,74 @@ export default function AccountManager({ onClose }) {
                     </div>
                   </>
                 )}
+              </div>
+            )}
+
+            {tab === 'support' && (
+              <div className="acct-tab-body">
+                {(me.is_banned || me.is_muted) && (
+                  <M3eCallout variant="warning" className="acct-callout">
+                    <span slot="label">{me.is_banned ? 'Аккаунт заблокирован' : 'Аккаунт заглушён'}</span>
+                    {me.is_banned
+                      ? `Вы можете написать администраторам и оспорить бан${me.banned_reason ? `. Причина: ${me.banned_reason}` : ''}.`
+                      : `Вы можете написать администраторам${me.muted_reason ? `. Причина: ${me.muted_reason}` : ''}.`}
+                  </M3eCallout>
+                )}
+
+                <div className="acct-section">
+                  <h3>Написать администраторам</h3>
+                  <p className="muted acct-hint">Сообщение доступно даже во время мута или бана.</p>
+                  <textarea className="acct-textarea" rows={4} value={supportContact}
+                    placeholder="Ваше сообщение администраторам"
+                    onChange={(e) => setSupportContact(e.target.value)} />
+                  <div className="acct-actions">
+                    <M3eButton variant="filled" size="small" shape="round" disabled={busy}
+                      onClick={() => sendSupportMessage('/support/contact', supportContact, 'Сообщение отправлено администраторам')}>
+                      Отправить
+                    </M3eButton>
+                  </div>
+                </div>
+
+                {me.is_banned && (
+                  <div className="acct-section">
+                    <h3>Оспорить бан</h3>
+                    <p className="muted acct-hint">Опишите, почему бан кажется несправедливым.</p>
+                    <textarea className="acct-textarea" rows={4} value={supportAppeal}
+                      placeholder="Обоснование апелляции"
+                      onChange={(e) => setSupportAppeal(e.target.value)} />
+                    <div className="acct-actions">
+                      <M3eButton variant="tonal" size="small" shape="round" disabled={busy}
+                        onClick={() => sendSupportMessage('/support/appeal', supportAppeal, 'Апелляция отправлена')}>
+                        Отправить апелляцию
+                      </M3eButton>
+                    </div>
+                  </div>
+                )}
+
+                <div className="acct-section">
+                  <h3>Мои обращения</h3>
+                  {supportLoading && <p className="muted">Загрузка…</p>}
+                  {!supportLoading && supportMessages.length === 0 && <p className="muted">Пока нет обращений.</p>}
+                  <M3eList className="acct-list">
+                    {supportMessages.map((m) => (
+                      <M3eListItem key={m.id} className="acct-support-item">
+                        <div className="acct-support-content">
+                          <div className="acct-sub-title">
+                            {m.kind === 'ban_appeal' ? 'Оспаривание бана' : 'Обращение'}
+                            {' · '}{SUPPORT_STATUS_LABEL[m.status] || m.status}
+                          </div>
+                          <div>{m.body}</div>
+                          {m.admin_reply && (
+                            <div><strong>Ответ администратора:</strong> {m.admin_reply}</div>
+                          )}
+                          <div className="muted">
+                            {formatDate(m.created_at)}{m.resolved_at ? ' · закрыто' : ''}
+                          </div>
+                        </div>
+                      </M3eListItem>
+                    ))}
+                  </M3eList>
+                </div>
               </div>
             )}
 

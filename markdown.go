@@ -18,6 +18,12 @@ var postMarkdownRenderer = goldmark.New(
 // Markdown, но выкидывает script/style/inline handlers и опасные схемы URL.
 var postHTMLPolicy = bluemonday.UGCPolicy()
 
+// Сохраняем язык кода и чекбоксы задач: они часть Markdown, а не исполняемый HTML.
+func init() {
+	postHTMLPolicy.AllowAttrs("class").OnElements("pre", "code")
+	postHTMLPolicy.AllowAttrs("type", "checked", "disabled").OnElements("input")
+}
+
 // RenderMarkdown превращает Markdown поста в безопасный HTML. Raw HTML из
 // источника не исполняется: goldmark по умолчанию его экранирует, результат
 // дополнительно прогоняется через bluemonday.
