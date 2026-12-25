@@ -254,6 +254,13 @@ func (s *server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			if payload, err := json.Marshal(n); err == nil {
 				select {
 				case client.send <- payload:
+					// Помечаем доставленное прочитанным, иначе при каждом
+					// переподключении клиент получал бы те же уведомления.
+					if _, err := s.pool.Exec(ctx, `
+						UPDATE notifications SET read_at = now()
+						WHERE id = $1 AND user_id = $2 AND read_at IS NULL`, n.ID, userID); err != nil {
+						log.Printf("ws mark notification read: %v", err)
+					}
 				default:
 				}
 			}
