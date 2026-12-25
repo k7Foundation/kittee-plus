@@ -115,7 +115,7 @@ func (s *server) SendNotification(ctx context.Context, recipientID, actorID int6
 	n.PostID = postID
 	n.CommentID = commentID
 	n.ActorID = &actorID
-	_ = s.pool.QueryRow(ctx, `SELECT login, avatar_url FROM users WHERE id = $1`, actorID).
+	_ = s.pool.QueryRow(ctx, `SELECT ltrim(username, '@'), COALESCE(avatar_url, '/assets/noavatar.png') FROM users WHERE id = $1`, actorID).
 		Scan(&n.ActorLogin, &n.ActorAvatarURL)
 	if s.hub == nil {
 		return
@@ -214,7 +214,7 @@ func (s *server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		rows, err := s.pool.Query(ctx, `
-			SELECT n.id, n.type, n.template, n.params, n.actor_id, ltrim(u.username, '@'), u.avatar_url, n.post_id, n.comment_id,
+			SELECT n.id, n.type, n.template, n.params, n.actor_id, ltrim(u.username, '@'), COALESCE(u.avatar_url, '/assets/noavatar.png'), n.post_id, n.comment_id,
 			       n.message, n.created_at, n.read_at
 			FROM notifications n LEFT JOIN users u ON u.id = n.actor_id
 			WHERE n.user_id = $1 AND n.read_at IS NULL
@@ -270,7 +270,7 @@ func (s *server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 		offset = 0
 	}
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT n.id, n.type, n.template, n.params, n.actor_id, ltrim(u.username, '@'), u.avatar_url, n.post_id, n.comment_id,
+		SELECT n.id, n.type, n.template, n.params, n.actor_id, ltrim(u.username, '@'), COALESCE(u.avatar_url, '/assets/noavatar.png'), n.post_id, n.comment_id,
 		       n.message, n.created_at, n.read_at
 		FROM notifications n LEFT JOIN users u ON u.id = n.actor_id
 		WHERE n.user_id = $1

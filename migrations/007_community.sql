@@ -1,6 +1,6 @@
 BEGIN;
 
-ALTER TABLE users ADD COLUMN IF NOT EXISTS banner_url TEXT NOT NULL DEFAULT '/assets/banner10k.png';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS banner_url TEXT NOT NULL DEFAULT '/assets/standartbanner.png';
 
 CREATE TABLE IF NOT EXISTS followers (
     follower_id BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS conversations (
     type        TEXT NOT NULL CHECK (type IN ('direct', 'group')),
     name        TEXT,
     description TEXT,
-    banner_url  TEXT NOT NULL DEFAULT '/assets/banner10k.png',
+    banner_url  TEXT NOT NULL DEFAULT '/assets/standartbanner.png',
     created_by  BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     status      TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending')),
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()

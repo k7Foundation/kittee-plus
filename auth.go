@@ -229,7 +229,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var email, login string
 	var avatarURL, bannedReason *string
 	err := s.pool.QueryRow(r.Context(), `
-		SELECT u.id, COALESCE(u.password, ''), u.email_verified, COALESCE(u.email, ''), ltrim(u.username, '@'), u.avatar_url,
+		SELECT u.id, COALESCE(u.password, ''), u.email_verified, COALESCE(u.email, ''), ltrim(u.username, '@'), COALESCE(u.avatar_url, '/assets/noavatar.png'),
 		       COALESCE(a.is_banned, false), a.banned_reason, `+s.kvExpr("u")+`
 		FROM users u
 		LEFT JOIN advcusers a ON a.user_id = u.id
@@ -509,7 +509,7 @@ func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 	var admin, moder, verifica, maxed, kitteeAccount, advancedBanner bool
 	var banner, avatarURL *string
 	err := s.pool.QueryRow(r.Context(), `
-		SELECT COALESCE(u.email, ''), ltrim(u.username, '@'), u.email_verified, u.avatar_url, COALESCE(u.is_bot, false), u.bot_kind,
+		SELECT COALESCE(u.email, ''), ltrim(u.username, '@'), u.email_verified, COALESCE(u.avatar_url, '/assets/noavatar.png'), COALESCE(u.is_bot, false), u.bot_kind,
 		       COALESCE(a.is_admin, false), COALESCE(a.is_moder, false),
 		       COALESCE(a.verifica, false), COALESCE(a.maxed_verifica, false),
 		       COALESCE(a.kittee_account, false), COALESCE(a.have_advanced_banner, false),

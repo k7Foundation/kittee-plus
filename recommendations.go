@@ -65,7 +65,7 @@ func (s *server) handleRecommendations(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := s.pool.Query(r.Context(), `
 		SELECT p.id, p.body, p.created_at,
-		       u.id, ltrim(u.username, '@'), u.displayusername, u.avatar_url,
+		       u.id, ltrim(u.username, '@'), u.displayusername, COALESCE(u.avatar_url, '/assets/noavatar.png'),
 		       COALESCE(a.is_admin, false), COALESCE(a.is_moder, false),
 		       COALESCE(a.verifica, false), COALESCE(a.maxed_verifica, false),
 		       COALESCE(a.kittee_account, false),

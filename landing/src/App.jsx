@@ -105,7 +105,7 @@ export default function App() {
               <M3eList className="m3e-list">
                 {(stats?.admins || []).map(a => (
                   <M3eListItem key={a.id} className="m3e-row">
-                    <M3eAvatar slot="leading" className="avatar">{(a.name || a.username || 'A')[0].toUpperCase()}</M3eAvatar>
+                    <M3eAvatar slot="leading" className="avatar"><img src="/assets/noavatar.png" alt="" /></M3eAvatar>
                     <div>{displayName(a)}</div>
                     <div slot="supporting-text">Администратор</div>
                   </M3eListItem>

@@ -84,3 +84,5 @@ h1 span { color: #a9b8ff; }
 .big-number { font-size: 48px; font-weight: 800; letter-spacing: -.03em; color: #a9b8ff; line-height: 1.1; margin-bottom: 8px; }
 .error-callout { margin-bottom: 12px; }
 .foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; color: var(--md-sys-color-on-surface-variant); font-size: 13px; padding-top: 6px; }
+
+m3e-avatar.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }

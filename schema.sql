@@ -25,8 +25,8 @@ CREATE TABLE IF NOT EXISTS users (
     created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_login_at        TIMESTAMPTZ,
-    avatar_url           TEXT,
-    banner_url           TEXT NOT NULL DEFAULT '/assets/banner10k.png',
+    avatar_url           TEXT DEFAULT '/assets/noavatar.png',
+    banner_url           TEXT NOT NULL DEFAULT '/assets/standartbanner.png',
     is_bot               BOOLEAN NOT NULL DEFAULT FALSE,
     bot_kind             TEXT,
     bot_owner_id         BIGINT REFERENCES users (id) ON DELETE SET NULL
@@ -205,7 +205,7 @@ CREATE TABLE IF NOT EXISTS conversations (
     type        TEXT NOT NULL CHECK (type IN ('direct', 'group')),
     name        TEXT,
     description TEXT,
-    banner_url  TEXT NOT NULL DEFAULT '/assets/banner10k.png',
+    banner_url  TEXT NOT NULL DEFAULT '/assets/standartbanner.png',
     created_by  BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     status      TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending')),
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()

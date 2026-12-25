@@ -46,7 +46,7 @@ func (s *server) handleProfile(w http.ResponseWriter, r *http.Request) {
 	var p profileResponse
 	var admin, moder, verifica, maxed, account bool
 	err := s.pool.QueryRow(r.Context(), `
-		SELECT u.id, ltrim(u.username, '@'), COALESCE(u.email, ''), u.displayusername, u.avatar_url, u.banner_url, u.created_at,
+		SELECT u.id, ltrim(u.username, '@'), COALESCE(u.email, ''), u.displayusername, COALESCE(u.avatar_url, '/assets/noavatar.png'), COALESCE(u.banner_url, '/assets/standartbanner.png'), u.created_at,
 		       COALESCE(a.is_admin,false), COALESCE(a.is_moder,false), COALESCE(a.verifica,false),
 		       COALESCE(a.maxed_verifica,false), COALESCE(a.kittee_account,false),
 		       (SELECT count(*) FROM followers f WHERE f.followed_id = u.id),
@@ -210,7 +210,7 @@ func (s *server) handleComments(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT c.id, c.post_id, c.body, c.created_at, u.id, ltrim(u.username, '@'), u.avatar_url
+		SELECT c.id, c.post_id, c.body, c.created_at, u.id, ltrim(u.username, '@'), COALESCE(u.avatar_url, '/assets/noavatar.png')
 		FROM comments c JOIN users u ON u.id = c.user_id
 		WHERE c.post_id = $1 ORDER BY c.created_at ASC`, postID)
 	if err != nil {
@@ -280,7 +280,7 @@ func (s *server) handleGroups(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT c.id, c.name, COALESCE(c.description,''), c.banner_url,
+		SELECT c.id, c.name, COALESCE(c.description,''), COALESCE(c.banner_url, '/assets/standartbanner.png'),
 		       (SELECT count(*) FROM conversation_members m WHERE m.conversation_id=c.id),
 		       EXISTS (SELECT 1 FROM conversation_members m WHERE m.conversation_id=c.id AND m.user_id=$1)
 		FROM conversations c WHERE c.type='group' ORDER BY c.created_at DESC`, userID)
@@ -421,7 +421,7 @@ func (s *server) handleChats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT c.id, c.type, COALESCE(c.name,''), c.banner_url, c.status,
+		SELECT c.id, c.type, COALESCE(c.name,''), COALESCE(c.banner_url, '/assets/standartbanner.png'), c.status,
 		       (SELECT body FROM messages m WHERE m.conversation_id=c.id ORDER BY m.created_at DESC LIMIT 1),
 		       (SELECT created_at FROM messages m WHERE m.conversation_id=c.id ORDER BY m.created_at DESC LIMIT 1)
 		FROM conversations c JOIN conversation_members cm ON cm.conversation_id=c.id
@@ -489,7 +489,7 @@ func (s *server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT m.id, m.body, m.created_at, u.id, ltrim(u.username, '@'), u.avatar_url
+		SELECT m.id, m.body, m.created_at, u.id, ltrim(u.username, '@'), COALESCE(u.avatar_url, '/assets/noavatar.png')
 		FROM messages m JOIN users u ON u.id=m.sender_id
 		WHERE m.conversation_id=$1 ORDER BY m.created_at DESC LIMIT 50`, chatID)
 	if err != nil {
@@ -564,7 +564,7 @@ func (s *server) handleFriends(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT u.id, ltrim(u.username, '@'), u.avatar_url, f.status,
+		SELECT u.id, ltrim(u.username, '@'), COALESCE(u.avatar_url, '/assets/noavatar.png'), f.status,
 		       CASE WHEN f.user_id=$1 THEN 'outgoing' ELSE 'incoming' END AS direction
 		FROM friendships f JOIN users u ON u.id = CASE WHEN f.user_id=$1 THEN f.friend_id ELSE f.user_id END
 		WHERE f.user_id=$1 OR f.friend_id=$1 ORDER BY f.created_at DESC`, userID)
