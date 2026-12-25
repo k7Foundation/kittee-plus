@@ -167,7 +167,10 @@ m3e-avatar.avatar img { width: 100%; height: 100%; object-fit: cover; display: b
 }
 .acct-list { background: transparent; }
 .acct-post-item, .acct-token-item { border-radius: 20px; }
-.acct-post-body { white-space: pre-wrap; line-height: 1.45; }
+.acct-post-content { display: grid; gap: 4px; min-width: 0; }
+.acct-post-body { white-space: pre-wrap; line-height: 1.45; overflow-wrap: anywhere; }
+.acct-post-meta { font-size: 12px; }
+.acct-post-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .acct-privacy-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .acct-new-token {
   display: grid; gap: 8px; padding: 14px; border-radius: 20px;
@@ -265,14 +268,14 @@ m3e-button.account-corner-btn {
 }
 
 /* Public profile page /u/ */
-.pub-page { max-width: 900px; margin: 0 auto; padding: 28px 20px 56px; display: grid; gap: 20px; }
+.pub-page { --pub-radius: 28px; max-width: 900px; margin: 0 auto; padding: 28px 20px 56px; display: grid; gap: 20px; }
 .pub-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.pub-card { border-radius: 28px; --m3e-card-container-color: #161f36; }
+.pub-card { border-radius: var(--pub-radius); --m3e-card-container-color: #161f36; }
 .pub-card [slot="content"] { padding: 0; overflow: hidden; }
 .pub-error { width: 100%; }
 .pub-loading, .pub-empty { margin: 0; font-size: 14px; }
 .pub-content { display: grid; gap: 18px; padding-bottom: 24px; }
-.pub-banner-wrap { border-radius: 24px; overflow: hidden; background: var(--md-sys-color-surface-container); }
+.pub-banner-wrap { border-radius: var(--pub-radius); overflow: hidden; background: var(--md-sys-color-surface-container); }
 .pub-banner { display: block; width: 100%; aspect-ratio: 3 / 1; object-fit: cover; user-select: none; -webkit-user-drag: none; }
 .pub-head { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; padding: 0 24px; margin-top: -18px; position: relative; z-index: 1; }
 .pub-avatar { flex: none; margin-top: -52px; position: relative; z-index: 2; border: 4px solid #161f36; box-sizing: border-box; background: #34406e; }
@@ -287,29 +290,52 @@ m3e-button.account-corner-btn {
 .pub-stats span { font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
 .pub-note { margin: 0; padding: 0 24px; font-size: 13px; }
 .pub-posts { display: grid; gap: 16px; }
-.pub-post { border-radius: 24px; --m3e-card-container-color: #161f36; }
+.pub-post { border-radius: var(--pub-radius); --m3e-card-container-color: #161f36; }
 .pub-post [slot="content"] { padding: 0; }
 .pub-post-content { display: grid; gap: 12px; padding: 20px 22px; }
 .pub-post-date { font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
 .pub-post-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.55; }
 .pub-post-images { display: grid; gap: 8px; }
 .pub-post-images:not(.count-1) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.pub-post-image { border-radius: 16px; overflow: hidden; background: var(--md-sys-color-surface-container-high); }
+.pub-post-image { border-radius: var(--pub-radius); overflow: hidden; background: var(--md-sys-color-surface-container-high); }
 .pub-post-images:not(.count-1) .pub-post-image { aspect-ratio: 1; }
 .pub-post-image img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .pub-post-images.count-1 .pub-post-image img { height: auto; max-height: 520px; }
 .pub-post-stats { display: flex; align-items: center; gap: 18px; color: var(--md-sys-color-on-surface-variant); font-size: 13px; }
 .pub-post-stats span { display: inline-flex; align-items: center; gap: 5px; }
 .pub-post-stats m3e-icon { font-size: 18px; width: 18px; height: 18px; }
-.pub-no-posts { display: grid; justify-items: center; gap: 8px; padding: 26px 22px; border-radius: 24px; background: #161f36; text-align: center; }
+.pub-no-posts {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 20px;
+  padding: 26px 28px; border-radius: var(--pub-radius);
+  background: linear-gradient(135deg, #161f36 0%, #1c2848 100%);
+  border: 1px solid rgba(180, 192, 255, .10); text-align: left;
+}
+.pub-no-posts-art {
+  width: 88px; height: 88px; border-radius: var(--pub-radius);
+  display: grid; place-items: center;
+  background: rgba(180, 192, 255, .08);
+  border: 1px solid rgba(180, 192, 255, .08);
+}
+.pub-no-posts-copy { display: grid; gap: 6px; min-width: 0; }
+.pub-no-posts-title {
+  display: inline-flex; align-items: center; gap: 6px; justify-self: start;
+  color: #a9b8ff; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+}
+.pub-no-posts-title m3e-icon { font-size: 16px; width: 16px; height: 16px; }
+.pub-no-posts-text {
+  margin: 0; max-width: 600px; color: var(--md-sys-color-on-surface);
+  font-size: 16px; line-height: 1.55; overflow-wrap: anywhere;
+}
+.pub-no-posts-text strong { color: #dfe2ff; font-weight: 800; }
 .pub-lottie { width: 64px; height: 64px; }
 .pub-lottie svg { display: block; width: 100%; height: 100%; }
 .pub-lottie-failed { display: none; }
-.pub-no-posts p { margin: 0; max-width: 560px; color: var(--md-sys-color-on-surface-variant); font-size: 14px; line-height: 1.5; }
 @media (max-width: 600px) {
   .pub-page { padding-top: 20px; }
   .pub-head, .pub-stats, .pub-note { padding-left: 18px; padding-right: 18px; }
   .pub-post-content { padding: 18px; }
+  .pub-no-posts { grid-template-columns: 1fr; justify-items: center; padding: 24px 20px; text-align: center; }
+  .pub-no-posts-title { justify-self: center; }
 }
 
 /* Admin panel (/admin) */

@@ -169,6 +169,7 @@ export default function AccountManager({ onClose }) {
   const [privacy, setPrivacy] = useState(null)
   const [privacyOptions, setPrivacyOptions] = useState(DEFAULT_OPTIONS)
   const [posts, setPosts] = useState([])
+  const [confirmPostId, setConfirmPostId] = useState(null)
   const [tokens, setTokens] = useState([])
   const [tokenName, setTokenName] = useState('')
   const [newToken, setNewToken] = useState('')
@@ -202,6 +203,7 @@ export default function AccountManager({ onClose }) {
     setProfile(null)
     setPrivacy(null)
     setPosts([])
+    setConfirmPostId(null)
     setTokens([])
     setNewToken('')
     setPasswordForm({ current: '', next: '', confirm: '' })
@@ -414,6 +416,15 @@ export default function AccountManager({ onClose }) {
     }, 'MCP-токен создан — сохраните его, он показывается один раз')
   }
 
+  const deletePost = (id) => {
+    run(async () => {
+      await api(`/posts/${id}`, { method: 'DELETE' })
+      setConfirmPostId(null)
+      setPosts((prev) => prev.filter((post) => post.id !== id))
+      setProfile((p) => (p ? { ...p, posts: Math.max(0, (p.posts ?? 0) - 1) } : p))
+    }, 'Публикация удалена')
+  }
+
   const revokeToken = (id) => {
     run(async () => {
       await api(`/mcp/tokens/${id}`, { method: 'DELETE' })
@@ -621,7 +632,7 @@ export default function AccountManager({ onClose }) {
                   variant={tab === key ? 'filled' : 'tonal'}
                   size="small"
                   shape="round"
-                  onClick={() => { setTab(key); clearMessages() }}
+                  onClick={() => { setTab(key); clearMessages(); setConfirmPostId(null) }}
                 >
                   <M3eIcon slot="leading" variant="rounded" name={icon} />
                   {label}
@@ -692,8 +703,8 @@ export default function AccountManager({ onClose }) {
             {tab === 'posts' && (
               <div className="acct-tab-body">
                 <M3eCallout variant="info" className="acct-callout">
-                  <span slot="label">Только просмотр</span>
-                  Публикации создаются только в мобильном приложении Kittee. С компьютера отправка постов недоступна.
+                  <span slot="label">Создание — в приложении</span>
+                  Новые публикации создаются в мобильном приложении Kittee, а удалить свои посты можно и здесь.
                 </M3eCallout>
 
                 <div className="acct-section">
@@ -702,9 +713,34 @@ export default function AccountManager({ onClose }) {
                   <M3eList className="acct-list">
                     {posts.map((post) => (
                       <M3eListItem key={post.id} className="acct-post-item">
-                        <div className="acct-post-body">{post.body}</div>
-                        <div slot="supporting-text" className="muted">
-                          {formatDate(post.created_at)} · ♥ {post.likes ?? 0} · 💬 {post.comments ?? 0}
+                        <div className="acct-post-content">
+                          <div className={post.body ? 'acct-post-body' : 'acct-post-body muted'}>
+                            {post.body || 'Без текста'}
+                          </div>
+                          <div className="muted acct-post-meta">
+                            {formatDate(post.created_at)} · ♥ {post.likes ?? 0} · 💬 {post.comments ?? 0}
+                          </div>
+                        </div>
+                        <div slot="trailing" className="acct-post-actions">
+                          {confirmPostId === post.id ? (
+                            <>
+                              <M3eButton variant="filled" size="small" shape="round" disabled={busy}
+                                onClick={() => deletePost(post.id)}>
+                                <M3eIcon slot="leading" variant="rounded" name="delete" />
+                                Точно удалить
+                              </M3eButton>
+                              <M3eButton variant="tonal" size="small" shape="round" disabled={busy}
+                                onClick={() => setConfirmPostId(null)}>
+                                Отмена
+                              </M3eButton>
+                            </>
+                          ) : (
+                            <M3eButton variant="tonal" size="small" shape="round" disabled={busy}
+                              onClick={() => { clearMessages(); setConfirmPostId(post.id) }}>
+                              <M3eIcon slot="leading" variant="rounded" name="delete" />
+                              Удалить
+                            </M3eButton>
+                          )}
                         </div>
                       </M3eListItem>
                     ))}
