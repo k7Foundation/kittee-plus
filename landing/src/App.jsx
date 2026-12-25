@@ -121,9 +121,7 @@ export default function App() {
               <img className="logo" src="/assets/TextLogo.png" alt="Kittee Plus" />
             </div>
             <p className="lead">
-              Kittee Plus — опенсорсная (open source) социальная сеть, где есть всё нужное:
-              лента и умные рекомендации, чаты с серверным шифрованием, настройки приватности,
-              уведомления и MCP-сервер для нейросетей.
+              Kittee Plus — опенсорсная (open source) социальная сеть, где есть всё нужное.
             </p>
             <div className="cta-row">
               <M3eButton variant="filled" size="large" shape="round" href={GITHUB} target="_blank" rel="noopener">
