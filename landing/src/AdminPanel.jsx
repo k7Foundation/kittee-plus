@@ -344,10 +344,6 @@ export default function AdminPanel() {
     if (authState === 'ok' && tab === 'reports') loadReports()
   }, [authState, tab, loadReports])
 
-  useEffect(() => {
-    if (authState === 'ok' && tab === 'support') loadSupportMessages()
-  }, [authState, tab, loadSupportMessages])
-
   const loadSupportMessages = useCallback(async () => {
     setSupportBusy(true)
     try {
@@ -360,6 +356,10 @@ export default function AdminPanel() {
       setSupportBusy(false)
     }
   }, [supportStatus])
+
+  useEffect(() => {
+    if (authState === 'ok' && tab === 'support') loadSupportMessages()
+  }, [authState, tab, loadSupportMessages])
 
   const replySupport = (id) => {
     const body = (supportDrafts[id] || '').trim()
