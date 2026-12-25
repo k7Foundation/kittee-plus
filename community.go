@@ -202,7 +202,7 @@ func (s *server) handlePublicProfile(w http.ResponseWriter, r *http.Request) {
 		SELECT p.id, p.body, p.created_at, p.ai_generated,
 		       (SELECT count(*) FROM post_likes l WHERE l.post_id=p.id),
 		       (SELECT count(*) FROM comments c WHERE c.post_id=p.id)
-		FROM posts p WHERE p.user_id=$1 ORDER BY p.created_at DESC LIMIT 50`, p.ID)
+		FROM posts p WHERE p.user_id=$1 AND p.hidden = false ORDER BY p.created_at DESC LIMIT 50`, p.ID)
 	if err != nil {
 		log.Printf("public profile posts: %v", err)
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not load posts")
@@ -266,7 +266,7 @@ func (s *server) handleUserPosts(w http.ResponseWriter, r *http.Request) {
 		SELECT p.id, p.body, p.created_at,
 		       (SELECT count(*) FROM post_likes l WHERE l.post_id=p.id),
 		       (SELECT count(*) FROM comments c WHERE c.post_id=p.id)
-		FROM posts p WHERE p.user_id=$1 ORDER BY p.created_at DESC LIMIT 50`, targetID)
+		FROM posts p WHERE p.user_id=$1 AND p.hidden = false ORDER BY p.created_at DESC LIMIT 50`, targetID)
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not load posts")
 		return
@@ -347,6 +347,13 @@ func (s *server) handleComments(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodPost {
 		userID := r.Context().Value(userIDKey).(int64)
+		if muted, reason, until, err := s.checkMuted(r.Context(), userID); err != nil {
+			jsonErr(w, http.StatusInternalServerError, "internal", "could not check moderation")
+			return
+		} else if muted {
+			writeMutedError(w, reason, until)
+			return
+		}
 		var req struct {
 			Body string `json:"body"`
 		}
@@ -355,7 +362,12 @@ func (s *server) handleComments(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var ownerID int64
-		if err := s.pool.QueryRow(r.Context(), `SELECT user_id FROM posts WHERE id = $1`, postID).Scan(&ownerID); err != nil {
+		var hidden bool
+		if err := s.pool.QueryRow(r.Context(), `SELECT user_id, hidden FROM posts WHERE id = $1`, postID).Scan(&ownerID, &hidden); err != nil {
+			jsonErr(w, http.StatusNotFound, "not_found", "post not found")
+			return
+		}
+		if hidden {
 			jsonErr(w, http.StatusNotFound, "not_found", "post not found")
 			return
 		}
@@ -399,6 +411,7 @@ func (s *server) handleComments(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(a.is_admin,false), COALESCE(a.is_moder,false), COALESCE(a.verifica,false),
 		       COALESCE(a.maxed_verifica,false), COALESCE(a.kittee_account,false)
 		FROM comments c
+		JOIN posts p ON p.id = c.post_id AND p.hidden = false
 		JOIN users u ON u.id = c.user_id
 		LEFT JOIN advcusers a ON a.user_id = u.id
 		WHERE c.post_id = $1 ORDER BY c.created_at ASC`, postID)
@@ -699,6 +712,13 @@ func (s *server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		}
 		if status == "pending" {
 			jsonErr(w, http.StatusForbidden, "chat_request_pending", "чат ещё не принят")
+			return
+		}
+		if muted, reason, until, err := s.checkMuted(r.Context(), userID); err != nil {
+			jsonErr(w, http.StatusInternalServerError, "internal", "could not check moderation")
+			return
+		} else if muted {
+			writeMutedError(w, reason, until)
 			return
 		}
 

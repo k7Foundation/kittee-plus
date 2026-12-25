@@ -68,6 +68,9 @@ CREATE TABLE IF NOT EXISTS advcusers (
     verifica             BOOLEAN NOT NULL DEFAULT false,
     maxed_verifica       BOOLEAN NOT NULL DEFAULT false,
     kittee_account       BOOLEAN NOT NULL DEFAULT false,
+    muted                BOOLEAN NOT NULL DEFAULT false,
+    muted_until          TIMESTAMPTZ,
+    muted_reason         TEXT,
     govno                BOOLEAN NOT NULL DEFAULT false,
     need_to_verify_email BOOLEAN NOT NULL DEFAULT false,
     created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -100,7 +103,11 @@ CREATE TABLE IF NOT EXISTS posts (
     body       TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
-    ai_generated BOOLEAN NOT NULL DEFAULT FALSE
+    ai_generated BOOLEAN NOT NULL DEFAULT FALSE,
+    hidden       BOOLEAN NOT NULL DEFAULT FALSE,
+    hidden_reason TEXT,
+    hidden_at    TIMESTAMPTZ,
+    hidden_by    BIGINT REFERENCES users (id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS posts_user_id_idx ON posts (user_id);

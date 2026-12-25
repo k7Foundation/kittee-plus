@@ -695,6 +695,13 @@ func (s *server) handleCreatePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID := r.Context().Value(userIDKey).(int64)
+	if muted, reason, until, err := s.checkMuted(r.Context(), userID); err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not check moderation")
+		return
+	} else if muted {
+		writeMutedError(w, reason, until)
+		return
+	}
 	var req createPostRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")

@@ -1,0 +1,15 @@
+-- Модерация: мут аккаунта и скрытие публикаций.
+BEGIN;
+
+ALTER TABLE advcusers ADD COLUMN IF NOT EXISTS muted BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE advcusers ADD COLUMN IF NOT EXISTS muted_until TIMESTAMPTZ;
+ALTER TABLE advcusers ADD COLUMN IF NOT EXISTS muted_reason TEXT;
+
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS hidden_reason TEXT;
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS hidden_at TIMESTAMPTZ;
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS hidden_by BIGINT REFERENCES users (id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS posts_hidden_idx ON posts (hidden, created_at DESC);
+
+COMMIT;

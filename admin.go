@@ -112,6 +112,9 @@ type adminUser struct {
 	Verifica      bool       `json:"verifica"`
 	MaxVerified   bool       `json:"maxed_verifica"`
 	KitteeAccount bool       `json:"kittee_account"`
+	IsMuted       bool       `json:"is_muted"`
+	MutedUntil    *time.Time `json:"muted_until"`
+	MutedReason   *string    `json:"muted_reason"`
 	Posts         int64      `json:"posts"`
 	Followers     int64      `json:"followers"`
 	Following     int64      `json:"following"`
@@ -142,6 +145,8 @@ func (s *server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 		where = append(where, "COALESCE(a.is_moder, false)")
 	case "banned":
 		where = append(where, "COALESCE(a.is_banned, false)")
+	case "muted":
+		where = append(where, "COALESCE(a.muted, false)")
 	case "bots":
 		where = append(where, "COALESCE(u.is_bot, false)")
 	}
@@ -167,7 +172,7 @@ func (s *server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(a.is_admin, false), COALESCE(a.is_moder, false),
 		       COALESCE(a.is_banned, false), a.banned_reason,
 		       COALESCE(a.verifica, false), COALESCE(a.maxed_verifica, false),
-		       COALESCE(a.kittee_account, false),
+		       COALESCE(a.kittee_account, false), COALESCE(a.muted, false), a.muted_until, a.muted_reason,
 		       (SELECT count(*) FROM posts p WHERE p.user_id = u.id),
 		       (SELECT count(*) FROM followers f WHERE f.followed_id = u.id),
 		       (SELECT count(*) FROM followers f WHERE f.follower_id = u.id)
@@ -187,7 +192,8 @@ func (s *server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 		if err := rows.Scan(&u.ID, &u.Login, &u.DisplayName, &u.Name,
 			&u.Email, &u.EmailVerified, &u.AvatarURL, &u.CreatedAt, &u.LastLoginAt, &u.LastSeen,
 			&u.IsBot, &u.BotKind, &u.IsAdmin, &u.IsModer, &u.IsBanned, &u.BannedReason,
-			&u.Verifica, &u.MaxVerified, &u.KitteeAccount, &u.Posts, &u.Followers, &u.Following); err != nil {
+			&u.Verifica, &u.MaxVerified, &u.KitteeAccount, &u.IsMuted, &u.MutedUntil, &u.MutedReason,
+			&u.Posts, &u.Followers, &u.Following); err != nil {
 			log.Printf("admin users scan: %v", err)
 			continue
 		}
@@ -207,13 +213,16 @@ func (s *server) handleAdminUserUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		IsAdmin       *bool   `json:"is_admin"`
-		IsModer       *bool   `json:"is_moder"`
-		IsBanned      *bool   `json:"is_banned"`
-		BannedReason  *string `json:"banned_reason"`
-		Verifica      *bool   `json:"verifica"`
-		MaxVerified   *bool   `json:"maxed_verifica"`
-		KitteeAccount *bool   `json:"kittee_account"`
+		IsAdmin       *bool      `json:"is_admin"`
+		IsModer       *bool      `json:"is_moder"`
+		IsBanned      *bool      `json:"is_banned"`
+		BannedReason  *string    `json:"banned_reason"`
+		Verifica      *bool      `json:"verifica"`
+		MaxVerified   *bool      `json:"maxed_verifica"`
+		KitteeAccount *bool      `json:"kittee_account"`
+		IsMuted       *bool      `json:"is_muted"`
+		MutedUntil    *time.Time `json:"muted_until"`
+		MutedReason   *string    `json:"muted_reason"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
@@ -237,15 +246,17 @@ func (s *server) handleAdminUserUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var isAdmin, isModer, isBanned, verifica, maxVerified, kitteeAccount bool
-	var bannedReason *string
+	var isAdmin, isModer, isBanned, verifica, maxVerified, kitteeAccount, isMuted bool
+	var bannedReason, mutedReason *string
+	var mutedUntil *time.Time
 	err = tx.QueryRow(ctx, `
 		SELECT a.is_admin, a.is_moder, a.is_banned, a.banned_reason,
-		       a.verifica, a.maxed_verifica, a.kittee_account
+		       a.verifica, a.maxed_verifica, a.kittee_account, a.muted, a.muted_until, a.muted_reason
 		FROM advcusers a JOIN users u ON u.id = a.user_id
 		WHERE a.user_id = $1
 		FOR UPDATE OF a`, targetID).
-		Scan(&isAdmin, &isModer, &isBanned, &bannedReason, &verifica, &maxVerified, &kitteeAccount)
+		Scan(&isAdmin, &isModer, &isBanned, &bannedReason, &verifica, &maxVerified, &kitteeAccount,
+			&isMuted, &mutedUntil, &mutedReason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		jsonErr(w, http.StatusNotFound, "not_found", "user not found")
 		return
@@ -275,6 +286,39 @@ func (s *server) handleAdminUserUpdate(w http.ResponseWriter, r *http.Request) {
 	if req.KitteeAccount != nil {
 		kitteeAccount = *req.KitteeAccount
 	}
+	if req.IsMuted != nil {
+		if targetID == adminID && *req.IsMuted {
+			jsonErr(w, http.StatusBadRequest, "cannot_mute_self", "cannot mute yourself")
+			return
+		}
+		isMuted = *req.IsMuted
+		if isMuted {
+			if req.MutedUntil != nil {
+				if req.MutedUntil.Before(time.Now()) {
+					jsonErr(w, http.StatusBadRequest, "invalid_muted_until", "muted_until must be in the future")
+					return
+				}
+				mutedUntil = req.MutedUntil
+			} else {
+				mutedUntil = nil
+			}
+			if req.MutedReason != nil {
+				r := strings.TrimSpace(*req.MutedReason)
+				if len([]rune(r)) > 500 {
+					jsonErr(w, http.StatusBadRequest, "invalid_muted_reason", "muted_reason must be up to 500 characters")
+					return
+				}
+				if r == "" {
+					mutedReason = nil
+				} else {
+					mutedReason = &r
+				}
+			}
+		} else {
+			mutedUntil = nil
+			mutedReason = nil
+		}
+	}
 	reason := ""
 	if bannedReason != nil {
 		reason = strings.TrimSpace(*bannedReason)
@@ -303,9 +347,10 @@ func (s *server) handleAdminUserUpdate(w http.ResponseWriter, r *http.Request) {
 			banned_reason = NULLIF($5, ''),
 			banned_from = CASE WHEN $4 THEN COALESCE(banned_from, now()) ELSE NULL END,
 			banned_to = NULL,
+			muted = $9, muted_until = $10, muted_reason = $11,
 			verifica = $6, maxed_verifica = $7, kittee_account = $8
 		WHERE user_id = $1`,
-		targetID, isAdmin, isModer, isBanned, reason, verifica, maxVerified, kitteeAccount); err != nil {
+		targetID, isAdmin, isModer, isBanned, reason, verifica, maxVerified, kitteeAccount, isMuted, mutedUntil, mutedReason); err != nil {
 		log.Printf("admin user update advcusers: %v", err)
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not update user")
 		return
@@ -336,21 +381,25 @@ func (s *server) handleAdminUserUpdate(w http.ResponseWriter, r *http.Request) {
 		"is_admin": isAdmin, "is_moder": isModer, "is_banned": isBanned,
 		"banned_reason": reason, "verifica": verifica,
 		"maxed_verifica": maxVerified, "kittee_account": kitteeAccount,
+		"is_muted": isMuted, "muted_until": mutedUntil, "muted_reason": mutedReason,
 	})
 }
 
 type adminPost struct {
-	ID          int64     `json:"id"`
-	UserID      int64     `json:"user_id"`
-	AuthorLogin string    `json:"author_login"`
-	AuthorName  *string   `json:"author_name"`
-	AvatarURL   string    `json:"author_avatar_url"`
-	Body        string    `json:"body"`
-	CreatedAt   time.Time `json:"created_at"`
-	AIGenerated bool      `json:"ai_generated"`
-	Likes       int64     `json:"likes"`
-	Comments    int64     `json:"comments"`
-	Images      int64     `json:"images"`
+	ID           int64      `json:"id"`
+	UserID       int64      `json:"user_id"`
+	AuthorLogin  string     `json:"author_login"`
+	AuthorName   *string    `json:"author_name"`
+	AvatarURL    string     `json:"author_avatar_url"`
+	Body         string     `json:"body"`
+	CreatedAt    time.Time  `json:"created_at"`
+	AIGenerated  bool       `json:"ai_generated"`
+	Likes        int64      `json:"likes"`
+	Comments     int64      `json:"comments"`
+	Images       int64      `json:"images"`
+	Hidden       bool       `json:"hidden"`
+	HiddenReason *string    `json:"hidden_reason"`
+	HiddenAt     *time.Time `json:"hidden_at"`
 }
 
 // handleAdminCreatePost публикует пост от имени администратора из веб-панели.
@@ -459,7 +508,8 @@ func (s *server) handleAdminPosts(w http.ResponseWriter, r *http.Request) {
 		       p.body, p.created_at, p.ai_generated,
 		       (SELECT count(*) FROM post_likes l WHERE l.post_id = p.id),
 		       (SELECT count(*) FROM comments c WHERE c.post_id = p.id),
-		       (SELECT count(*) FROM post_images i WHERE i.post_id = p.id)
+		       (SELECT count(*) FROM post_images i WHERE i.post_id = p.id),
+		       p.hidden, p.hidden_reason, p.hidden_at
 		FROM posts p LEFT JOIN users u ON u.id = p.user_id`+whereSQL+`
 		ORDER BY p.created_at DESC, p.id DESC
 		LIMIT `+limitPos+` OFFSET `+offsetPos, args...)
@@ -474,7 +524,8 @@ func (s *server) handleAdminPosts(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var p adminPost
 		if err := rows.Scan(&p.ID, &p.UserID, &p.AuthorLogin, &p.AuthorName, &p.AvatarURL,
-			&p.Body, &p.CreatedAt, &p.AIGenerated, &p.Likes, &p.Comments, &p.Images); err != nil {
+			&p.Body, &p.CreatedAt, &p.AIGenerated, &p.Likes, &p.Comments, &p.Images,
+			&p.Hidden, &p.HiddenReason, &p.HiddenAt); err != nil {
 			log.Printf("admin posts scan: %v", err)
 			continue
 		}
@@ -500,6 +551,22 @@ func (s *server) handleAdminPostDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 
+	mediaPaths := []string{}
+	if rows, err := tx.Query(ctx, `SELECT path, COALESCE(thumb_path, '') FROM post_images WHERE post_id = $1`, postID); err == nil {
+		for rows.Next() {
+			var path, thumb string
+			if rows.Scan(&path, &thumb) == nil {
+				if path != "" {
+					mediaPaths = append(mediaPaths, path)
+				}
+				if thumb != "" {
+					mediaPaths = append(mediaPaths, thumb)
+				}
+			}
+		}
+		rows.Close()
+	}
+
 	tag, err := tx.Exec(ctx, `DELETE FROM posts WHERE id = $1`, postID)
 	if err != nil {
 		log.Printf("admin post delete: %v", err)
@@ -521,7 +588,8 @@ func (s *server) handleAdminPostDelete(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not delete post")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": postID, "reports_actioned": actioned})
+	removed := removeUploadFiles(mediaPaths)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": postID, "reports_actioned": actioned, "media_deleted": removed})
 }
 
 func (s *server) handleAdminCommentDelete(w http.ResponseWriter, r *http.Request) {

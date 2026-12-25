@@ -120,7 +120,7 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 		JOIN users u ON u.id = p.user_id
 		LEFT JOIN advcusers a ON a.user_id = u.id
 		LEFT JOIN conversations g ON g.id = p.group_id
-		WHERE u.is_active AND COALESCE(a.is_banned, false) = false
+		WHERE u.is_active AND COALESCE(a.is_banned, false) = false AND p.hidden = false
 		ORDER BY p.created_at DESC
 		LIMIT 200`, userID)
 	if err != nil {

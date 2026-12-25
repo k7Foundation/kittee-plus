@@ -86,10 +86,12 @@ func (s *server) SendNotification(ctx context.Context, recipientID, actorID int6
 		return
 	}
 	templates := map[string]string{
-		"like_post":    "{actor} liked your post",
-		"like_photos":  "{actor} liked your photos",
-		"comment_post": "{actor} commented on your post: {preview}",
-		"follow_user":  "{actor} started following you",
+		"like_post":     "{actor} liked your post",
+		"like_photos":   "{actor} liked your photos",
+		"comment_post":  "{actor} commented on your post: {preview}",
+		"post_hidden":   "{actor} hid your post: {reason}",
+		"request_email": "{actor} asked you to add an email",
+		"follow_user":   "{actor} started following you",
 	}
 	message := templates[template]
 	if message == "" {

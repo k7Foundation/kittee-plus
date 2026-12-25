@@ -39,6 +39,7 @@ const USER_FILTERS = [
   ['admins', 'Администраторы'],
   ['moderators', 'Модераторы'],
   ['banned', 'Заблокированные'],
+  ['muted', 'Заглушённые'],
   ['bots', 'Боты'],
 ]
 
@@ -201,6 +202,7 @@ export default function AdminPanel() {
   const [users, setUsers] = useState({ items: [], total: 0 })
   const [usersBusy, setUsersBusy] = useState(false)
   const [selectedUser, setSelectedUser] = useState(null)
+  const [muteHours, setMuteHours] = useState('')
 
   const [postSearch, setPostSearch] = useState('')
   const [postQuery, setPostQuery] = useState('')
@@ -365,7 +367,38 @@ export default function AdminPanel() {
       ...u,
       banned_reason: u.banned_reason || '',
     })
+    setMuteHours(u.is_muted && u.muted_until
+      ? String(Math.max(0, Math.round((new Date(u.muted_until).getTime() - Date.now()) / 3600000)))
+      : '')
   }
+
+  const requestEmail = (id) => runAction(async () => {
+    await api(`/admin/users/${id}/request-email`, { method: 'POST', body: {} })
+    await loadUsers()
+  }, 'Запрос почты отправлен')
+
+  const deleteAccount = (u) => {
+    if (!window.confirm(`Удалить аккаунт @${u.login} (ID ${u.id}) полностью? Будут удалены посты, комментарии, чаты, уведомления и файлы. Действие необратимо.`)) return
+    runAction(async () => {
+      await api(`/admin/users/${u.id}`, { method: 'DELETE' })
+      setSelectedUser(null)
+      await loadUsers()
+    }, 'Аккаунт удалён')
+  }
+
+  const hidePost = (id) => {
+    const reason = window.prompt('Причина скрытия (необязательно):')
+    if (reason === null) return
+    runAction(async () => {
+      await api(`/admin/posts/${id}/hide`, { method: 'POST', body: { reason } })
+      await loadPosts()
+    }, 'Публикация скрыта')
+  }
+
+  const unhidePost = (id) => runAction(async () => {
+    await api(`/admin/posts/${id}/unhide`, { method: 'POST', body: {} })
+    await loadPosts()
+  }, 'Публикация восстановлена')
 
   const toggleSelectedFlag = (key) => {
     setSelectedUser((prev) => ({ ...prev, [key]: !prev[key] }))
@@ -384,6 +417,11 @@ export default function AdminPanel() {
           kittee_account: !!selectedUser.kittee_account,
           is_banned: !!selectedUser.is_banned,
           banned_reason: selectedUser.is_banned ? (selectedUser.banned_reason || '').trim() : '',
+          is_muted: !!selectedUser.is_muted,
+          muted_until: selectedUser.is_muted && muteHours !== ''
+            ? new Date(Date.now() + Number(muteHours) * 3600000).toISOString()
+            : null,
+          muted_reason: selectedUser.is_muted ? (selectedUser.muted_reason || '').trim() : '',
         },
       })
       setSelectedUser(null)
@@ -793,6 +831,46 @@ export default function AdminPanel() {
                     />
                   </label>
                 )}
+                {!selfEditing && (
+                  <>
+                    <label className="acct-field">
+                      <span>Мут (запрет постов, комментариев и сообщений)</span>
+                      <input type="checkbox" checked={!!selectedUser.is_muted} disabled={actionBusy}
+                        onChange={(e) => {
+                          const on = e.target.checked
+                          setSelectedUser((prev) => ({ ...prev, is_muted: on }))
+                          if (on && muteHours === '') setMuteHours('24')
+                        }}
+                      />
+                    </label>
+                    {selectedUser.is_muted && (
+                      <>
+                        <label className="acct-field">
+                          <span>Срок мута</span>
+                          <select className="acct-input acct-select" value={muteHours} disabled={actionBusy}
+                            onChange={(e) => setMuteHours(e.target.value)}>
+                            <option value="">Без срока</option>
+                            <option value="1">1 час</option>
+                            <option value="24">24 часа</option>
+                            <option value="168">7 дней</option>
+                          </select>
+                        </label>
+                        <label className="acct-field">
+                          <span>Причина мута</span>
+                          <input className="acct-input" type="text" value={selectedUser.muted_reason || ''}
+                            disabled={actionBusy} placeholder="Например: спам или нарушение правил"
+                            onChange={(e) => setSelectedUser((prev) => ({ ...prev, muted_reason: e.target.value }))} />
+                        </label>
+                        {selectedUser.muted_until && (
+                          <p className="muted adm-hint">До: {formatDate(selectedUser.muted_until)}</p>
+                        )}
+                      </>
+                    )}
+                  </>
+                )}
+                {selfEditing && selectedUser.is_muted && (
+                  <p className="muted adm-hint">Свой аккаунт заглушён.</p>
+                )}
                 {selfEditing && (
                   <p className="muted adm-hint">Нельзя снять права администратора или заблокировать собственный аккаунт.</p>
                 )}
@@ -800,6 +878,16 @@ export default function AdminPanel() {
                   <M3eButton variant="filled" size="small" shape="round" disabled={actionBusy} onClick={saveUser}>
                     <M3eIcon slot="leading" variant="rounded" name="save" />
                     Сохранить
+                  </M3eButton>
+                  <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy}
+                    onClick={() => requestEmail(selectedUser.id)}>
+                    <M3eIcon slot="leading" variant="rounded" name="mail" />
+                    Запросить почту
+                  </M3eButton>
+                  <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy || selfEditing}
+                    onClick={() => deleteAccount(selectedUser)}>
+                    <M3eIcon slot="leading" variant="rounded" name="delete" />
+                    Удалить аккаунт
                   </M3eButton>
                   <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy}
                     onClick={() => setSelectedUser(null)}>
@@ -857,6 +945,7 @@ export default function AdminPanel() {
                     <strong>{displayName(u)}</strong>
                     {badgesFor(u).map((b) => <img key={b} className="adm-badge-img" src={b} alt="" />)}
                     {u.is_banned && <span className="adm-status-danger">заблокирован</span>}
+                    {u.is_muted && <span className="adm-status">{u.muted_until ? `мут до ${formatDate(u.muted_until)}` : 'мут'}</span>}
                     {u.is_bot && <span className="adm-status">бот</span>}
                   </div>
                   <div className="adm-row-sub">
@@ -926,6 +1015,7 @@ export default function AdminPanel() {
                       <div className="adm-row-title">
                         <strong>{p.author_name || p.author_login || 'Без имени'}</strong>
                         <span className="muted">@{p.author_login || 'unknown'} · ID {p.user_id}</span>
+                        {p.hidden && <span className="adm-status-danger">скрыт</span>}
                       </div>
                       <div className="adm-row-sub">
                         <span>Публикация #{p.id}</span>
@@ -947,11 +1037,26 @@ export default function AdminPanel() {
                         </M3eButton>
                       </>
                     ) : (
-                      <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy}
-                        onClick={() => { clearMessages(); setConfirmPostId(p.id) }}>
-                        <M3eIcon slot="leading" variant="rounded" name="delete" />
-                        Удалить
-                      </M3eButton>
+                      <>
+                        {p.hidden ? (
+                          <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy}
+                            onClick={() => unhidePost(p.id)}>
+                            <M3eIcon slot="leading" variant="rounded" name="undo" />
+                            Восстановить
+                          </M3eButton>
+                        ) : (
+                          <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy}
+                            onClick={() => hidePost(p.id)}>
+                            <M3eIcon slot="leading" variant="rounded" name="visibility_off" />
+                            Скрыть
+                          </M3eButton>
+                        )}
+                        <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy}
+                          onClick={() => { clearMessages(); setConfirmPostId(p.id) }}>
+                          <M3eIcon slot="leading" variant="rounded" name="delete" />
+                          Удалить
+                        </M3eButton>
+                      </>
                     )}
                   </div>
                 </div>
@@ -960,6 +1065,7 @@ export default function AdminPanel() {
                   <span>♥ {p.likes}</span>
                   <span>💬 {p.comments}</span>
                   {p.images > 0 && <span>🖼 {p.images}</span>}
+                  {p.hidden && p.hidden_reason && <span>Причина: {p.hidden_reason}</span>}
                 </div>
               </article>
             ))}

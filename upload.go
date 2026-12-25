@@ -20,6 +20,39 @@ const (
 	maxAvatarFile = 5 << 20
 )
 
+// removeUploadFile удаляет файл по пути из БД (/uploads/...), не выходя за пределы uploadRoot.
+func removeUploadFile(path string) error {
+	rel := strings.TrimPrefix(path, "/uploads/")
+	if rel == path || rel == "" {
+		return nil
+	}
+	clean := filepath.Clean(filepath.FromSlash(rel))
+	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return nil
+	}
+	full := filepath.Join(uploadRoot, clean)
+	rootRel, err := filepath.Rel(uploadRoot, full)
+	if err != nil || rootRel == ".." || strings.HasPrefix(rootRel, ".."+string(filepath.Separator)) {
+		return nil
+	}
+	return os.Remove(full)
+}
+
+func removeUploadFiles(paths []string) int {
+	seen := map[string]bool{}
+	removed := 0
+	for _, p := range paths {
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		if err := removeUploadFile(p); err == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
 func randomName() (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
