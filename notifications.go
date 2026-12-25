@@ -21,6 +21,7 @@ type Notification struct {
 	ActorID        *int64            `json:"actor_id,omitempty"`
 	ActorLogin     *string           `json:"actor_login,omitempty"`
 	ActorAvatarURL *string           `json:"actor_avatar_url,omitempty"`
+	ActorBadges    []string          `json:"actor_badges,omitempty"`
 	PostID         *int64            `json:"post_id,omitempty"`
 	CommentID      *int64            `json:"comment_id,omitempty"`
 	Message        string            `json:"message"`
@@ -115,8 +116,15 @@ func (s *server) SendNotification(ctx context.Context, recipientID, actorID int6
 	n.PostID = postID
 	n.CommentID = commentID
 	n.ActorID = &actorID
-	_ = s.pool.QueryRow(ctx, `SELECT ltrim(username, '@'), COALESCE(avatar_url, '/assets/noavatar.png') FROM users WHERE id = $1`, actorID).
-		Scan(&n.ActorLogin, &n.ActorAvatarURL)
+	var admin, moder, verifica, maxed, account bool
+	_ = s.pool.QueryRow(ctx, `
+		SELECT ltrim(u.username, '@'), COALESCE(u.avatar_url, '/assets/noavatar.png'),
+		       COALESCE(a.is_admin,false), COALESCE(a.is_moder,false), COALESCE(a.verifica,false),
+		       COALESCE(a.maxed_verifica,false), COALESCE(a.kittee_account,false)
+		FROM users u LEFT JOIN advcusers a ON a.user_id = u.id
+		WHERE u.id = $1`, actorID).
+		Scan(&n.ActorLogin, &n.ActorAvatarURL, &admin, &moder, &verifica, &maxed, &account)
+	n.ActorBadges = badgePaths(admin, moder, verifica, maxed, account)
 	if s.hub == nil {
 		return
 	}
@@ -214,9 +222,13 @@ func (s *server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		rows, err := s.pool.Query(ctx, `
-			SELECT n.id, n.type, n.template, n.params, n.actor_id, ltrim(u.username, '@'), COALESCE(u.avatar_url, '/assets/noavatar.png'), n.post_id, n.comment_id,
-			       n.message, n.created_at, n.read_at
-			FROM notifications n LEFT JOIN users u ON u.id = n.actor_id
+			SELECT n.id, n.type, n.template, n.params, n.actor_id, ltrim(u.username, '@'), COALESCE(u.avatar_url, '/assets/noavatar.png'),
+			       COALESCE(a.is_admin,false), COALESCE(a.is_moder,false), COALESCE(a.verifica,false),
+			       COALESCE(a.maxed_verifica,false), COALESCE(a.kittee_account,false),
+			       n.post_id, n.comment_id, n.message, n.created_at, n.read_at
+			FROM notifications n
+			LEFT JOIN users u ON u.id = n.actor_id
+			LEFT JOIN advcusers a ON a.user_id = n.actor_id
 			WHERE n.user_id = $1 AND n.read_at IS NULL
 			ORDER BY n.created_at DESC LIMIT 50`, userID)
 		if err != nil {
@@ -226,7 +238,9 @@ func (s *server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		for rows.Next() {
 			var n Notification
 			var paramsRaw []byte
+			var admin, moder, verifica, maxed, account bool
 			if rows.Scan(&n.ID, &n.Type, &n.Template, &paramsRaw, &n.ActorID, &n.ActorLogin, &n.ActorAvatarURL,
+				&admin, &moder, &verifica, &maxed, &account,
 				&n.PostID, &n.CommentID, &n.Message, &n.CreatedAt, &n.ReadAt) != nil {
 				continue
 			}
@@ -234,6 +248,7 @@ func (s *server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			if n.Params == nil {
 				n.Params = map[string]string{}
 			}
+			n.ActorBadges = badgePaths(admin, moder, verifica, maxed, account)
 			if payload, err := json.Marshal(n); err == nil {
 				select {
 				case client.send <- payload:
@@ -270,9 +285,13 @@ func (s *server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 		offset = 0
 	}
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT n.id, n.type, n.template, n.params, n.actor_id, ltrim(u.username, '@'), COALESCE(u.avatar_url, '/assets/noavatar.png'), n.post_id, n.comment_id,
-		       n.message, n.created_at, n.read_at
-		FROM notifications n LEFT JOIN users u ON u.id = n.actor_id
+		SELECT n.id, n.type, n.template, n.params, n.actor_id, ltrim(u.username, '@'), COALESCE(u.avatar_url, '/assets/noavatar.png'),
+		       COALESCE(a.is_admin,false), COALESCE(a.is_moder,false), COALESCE(a.verifica,false),
+		       COALESCE(a.maxed_verifica,false), COALESCE(a.kittee_account,false),
+		       n.post_id, n.comment_id, n.message, n.created_at, n.read_at
+		FROM notifications n
+		LEFT JOIN users u ON u.id = n.actor_id
+		LEFT JOIN advcusers a ON a.user_id = n.actor_id
 		WHERE n.user_id = $1
 		ORDER BY n.created_at DESC LIMIT $2 OFFSET $3`, userID, limit, offset)
 	if err != nil {
@@ -285,12 +304,15 @@ func (s *server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var n Notification
 		var paramsRaw []byte
+		var admin, moder, verifica, maxed, account bool
 		if rows.Scan(&n.ID, &n.Type, &n.Template, &paramsRaw, &n.ActorID, &n.ActorLogin, &n.ActorAvatarURL,
+			&admin, &moder, &verifica, &maxed, &account,
 			&n.PostID, &n.CommentID, &n.Message, &n.CreatedAt, &n.ReadAt) == nil {
 			_ = json.Unmarshal(paramsRaw, &n.Params)
 			if n.Params == nil {
 				n.Params = map[string]string{}
 			}
+			n.ActorBadges = badgePaths(admin, moder, verifica, maxed, account)
 			items = append(items, n)
 		}
 	}

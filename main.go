@@ -174,7 +174,7 @@ func apiV1(next http.Handler) http.Handler {
 func withAPIGuards(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// WebSocket-соединение живёт дольше 5 секунд и не имеет обычного тела запроса.
-		if r.URL.Path == "/api/ws" {
+		if r.URL.Path == "/api/ws" || r.URL.Path == "/api/v1/ws" {
 			next.ServeHTTP(w, r)
 			return
 		}

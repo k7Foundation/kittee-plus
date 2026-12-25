@@ -17,6 +17,48 @@ func pathID(r *http.Request, name string) (int64, bool) {
 	return id, err == nil && id > 0
 }
 
+// userRef принимает и числовой ID, и username (с @ или без) в JSON-теле.
+type userRef string
+
+func (u *userRef) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err == nil {
+		*u = userRef(strings.TrimSpace(s))
+		return nil
+	}
+	var id int64
+	if err := json.Unmarshal(data, &id); err == nil {
+		*u = userRef(strconv.FormatInt(id, 10))
+		return nil
+	}
+	return errors.New("user id must be a numeric id or username")
+}
+
+// resolveUserRef находит пользователя по числовому ID или username.
+func (s *server) resolveUserRef(r *http.Request, raw string) (int64, bool) {
+	raw = strings.TrimSpace(strings.TrimPrefix(raw, "@"))
+	if raw == "" {
+		return 0, false
+	}
+	if id, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		if id <= 0 {
+			return 0, false
+		}
+		var exists bool
+		if err := s.pool.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1)`, id).Scan(&exists); err != nil {
+			return 0, false
+		}
+		return id, exists
+	}
+	var id int64
+	err := s.pool.QueryRow(r.Context(), `
+		SELECT id FROM users WHERE id <> 0 AND lower(ltrim(username, '@')) = lower($1) LIMIT 1`, raw).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) || err != nil {
+		return 0, false
+	}
+	return id, true
+}
+
 type profileResponse struct {
 	ID          int64     `json:"id"`
 	Login       string    `json:"login"`
@@ -38,9 +80,9 @@ type profileResponse struct {
 
 func (s *server) handleProfile(w http.ResponseWriter, r *http.Request) {
 	viewerID := r.Context().Value(userIDKey).(int64)
-	targetID, ok := pathID(r, "id")
+	targetID, ok := s.resolveUserRef(r, r.PathValue("id"))
 	if !ok {
-		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid user id")
+		jsonErr(w, http.StatusNotFound, "not_found", "user not found")
 		return
 	}
 	if allowed, err := s.canViewProfile(r.Context(), viewerID, targetID); err != nil {
@@ -207,9 +249,9 @@ func (s *server) handlePublicProfile(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleUserPosts(w http.ResponseWriter, r *http.Request) {
 	viewerID := r.Context().Value(userIDKey).(int64)
-	targetID, ok := pathID(r, "id")
+	targetID, ok := s.resolveUserRef(r, r.PathValue("id"))
 	if !ok {
-		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid user id")
+		jsonErr(w, http.StatusNotFound, "not_found", "user not found")
 		return
 	}
 	if allowed, err := s.canViewPosts(r.Context(), viewerID, targetID); err != nil {
@@ -247,8 +289,12 @@ func (s *server) handleUserPosts(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleFollow(w http.ResponseWriter, r *http.Request) {
 	viewerID := r.Context().Value(userIDKey).(int64)
-	targetID, ok := pathID(r, "id")
-	if !ok || targetID == viewerID {
+	targetID, ok := s.resolveUserRef(r, r.PathValue("id"))
+	if !ok {
+		jsonErr(w, http.StatusNotFound, "not_found", "user not found")
+		return
+	}
+	if targetID == viewerID {
 		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid user id")
 		return
 	}
@@ -286,9 +332,10 @@ type commentItem struct {
 	Body      string    `json:"body"`
 	CreatedAt time.Time `json:"created_at"`
 	Author    struct {
-		ID        int64   `json:"id"`
-		Login     string  `json:"login"`
-		AvatarURL *string `json:"avatar_url"`
+		ID        int64    `json:"id"`
+		Login     string   `json:"login"`
+		AvatarURL *string  `json:"avatar_url"`
+		Badges    []string `json:"badges"`
 	} `json:"author"`
 }
 
@@ -348,8 +395,12 @@ func (s *server) handleComments(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT c.id, c.post_id, c.body, c.created_at, u.id, ltrim(u.username, '@'), COALESCE(u.avatar_url, '/assets/noavatar.png')
-		FROM comments c JOIN users u ON u.id = c.user_id
+		SELECT c.id, c.post_id, c.body, c.created_at, u.id, ltrim(u.username, '@'), COALESCE(u.avatar_url, '/assets/noavatar.png'),
+		       COALESCE(a.is_admin,false), COALESCE(a.is_moder,false), COALESCE(a.verifica,false),
+		       COALESCE(a.maxed_verifica,false), COALESCE(a.kittee_account,false)
+		FROM comments c
+		JOIN users u ON u.id = c.user_id
+		LEFT JOIN advcusers a ON a.user_id = u.id
 		WHERE c.post_id = $1 ORDER BY c.created_at ASC`, postID)
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not load comments")
@@ -359,8 +410,11 @@ func (s *server) handleComments(w http.ResponseWriter, r *http.Request) {
 	items := []commentItem{}
 	for rows.Next() {
 		var item commentItem
+		var admin, moder, verifica, maxed, account bool
 		if rows.Scan(&item.ID, &item.PostID, &item.Body, &item.CreatedAt,
-			&item.Author.ID, &item.Author.Login, &item.Author.AvatarURL) == nil {
+			&item.Author.ID, &item.Author.Login, &item.Author.AvatarURL,
+			&admin, &moder, &verifica, &maxed, &account) == nil {
+			item.Author.Badges = badgePaths(admin, moder, verifica, maxed, account)
 			items = append(items, item)
 		}
 	}
@@ -458,10 +512,10 @@ func (s *server) handleChats(w http.ResponseWriter, r *http.Request) {
 	userID := r.Context().Value(userIDKey).(int64)
 	if r.Method == http.MethodPost {
 		var req struct {
-			Type      string  `json:"type"`
-			UserID    int64   `json:"user_id"`
-			Name      string  `json:"name"`
-			MemberIDs []int64 `json:"member_ids"`
+			Type      string    `json:"type"`
+			UserID    userRef   `json:"user_id"`
+			Name      string    `json:"name"`
+			MemberIDs []userRef `json:"member_ids"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			jsonErr(w, http.StatusBadRequest, "bad_request", "invalid JSON")
@@ -469,12 +523,13 @@ func (s *server) handleChats(w http.ResponseWriter, r *http.Request) {
 		}
 		switch req.Type {
 		case "request":
-			if req.UserID == 0 || req.UserID == userID {
+			targetID, ok := s.resolveUserRef(r, string(req.UserID))
+			if !ok || targetID == userID {
 				jsonErr(w, http.StatusBadRequest, "bad_request", "invalid user")
 				return
 			}
-			if !s.isBotUser(r.Context(), userID) && !s.areFriends(r.Context(), userID, req.UserID) {
-				privacy, err := s.getPrivacy(r.Context(), req.UserID)
+			if !s.isBotUser(r.Context(), userID) && !s.areFriends(r.Context(), userID, targetID) {
+				privacy, err := s.getPrivacy(r.Context(), targetID)
 				if err == nil && privacy.WhoCanMessageFirst == "nobody" {
 					jsonErr(w, http.StatusForbidden, "messages_disabled", "пользователь запретил писать ему первым")
 					return
@@ -484,7 +539,7 @@ func (s *server) handleChats(w http.ResponseWriter, r *http.Request) {
 			err := s.pool.QueryRow(r.Context(), `
 				INSERT INTO conversations (type, created_by, status) VALUES ('direct',$1,'pending') RETURNING id`, userID).Scan(&id)
 			if err == nil {
-				_, _ = s.pool.Exec(r.Context(), `INSERT INTO conversation_members (conversation_id,user_id) VALUES ($1,$2),($1,$3)`, id, userID, req.UserID)
+				_, _ = s.pool.Exec(r.Context(), `INSERT INTO conversation_members (conversation_id,user_id) VALUES ($1,$2),($1,$3)`, id, userID, targetID)
 			}
 			if err != nil {
 				jsonErr(w, http.StatusInternalServerError, "internal", "could not create chat request")
@@ -505,21 +560,31 @@ func (s *server) handleChats(w http.ResponseWriter, r *http.Request) {
 				jsonErr(w, http.StatusInternalServerError, "internal", "could not create chat")
 				return
 			}
-			_, _ = s.pool.Exec(r.Context(), `INSERT INTO conversation_members (conversation_id,user_id,role) VALUES ($1,$2,'owner')`, id, userID)
-			for _, member := range req.MemberIDs {
-				if member != userID {
-					_, _ = s.pool.Exec(r.Context(), `INSERT INTO conversation_members (conversation_id,user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, id, member)
+			memberIDs := make([]int64, 0, len(req.MemberIDs))
+			for _, raw := range req.MemberIDs {
+				memberID, ok := s.resolveUserRef(r, string(raw))
+				if !ok {
+					jsonErr(w, http.StatusBadRequest, "bad_request", "invalid user")
+					return
 				}
+				if memberID != userID {
+					memberIDs = append(memberIDs, memberID)
+				}
+			}
+			_, _ = s.pool.Exec(r.Context(), `INSERT INTO conversation_members (conversation_id,user_id,role) VALUES ($1,$2,'owner')`, id, userID)
+			for _, member := range memberIDs {
+				_, _ = s.pool.Exec(r.Context(), `INSERT INTO conversation_members (conversation_id,user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, id, member)
 			}
 			writeJSON(w, http.StatusCreated, map[string]any{"id": id, "status": "ok"})
 			return
 		default:
-			if req.UserID == 0 || req.UserID == userID {
+			targetID, ok := s.resolveUserRef(r, string(req.UserID))
+			if !ok || targetID == userID {
 				jsonErr(w, http.StatusBadRequest, "bad_request", "invalid user")
 				return
 			}
 			isBot := s.isBotUser(r.Context(), userID)
-			friends := s.areFriends(r.Context(), userID, req.UserID)
+			friends := s.areFriends(r.Context(), userID, targetID)
 
 			// Если диалог уже существует (в том числе pending), приватность
 			// не блокирует: получатель может открыть чат и принять запрос.
@@ -528,7 +593,7 @@ func (s *server) handleChats(w http.ResponseWriter, r *http.Request) {
 				SELECT c.id FROM conversations c
 				JOIN conversation_members m1 ON m1.conversation_id=c.id AND m1.user_id=$1
 				JOIN conversation_members m2 ON m2.conversation_id=c.id AND m2.user_id=$2
-				WHERE c.type='direct' LIMIT 1`, userID, req.UserID).Scan(&id)
+				WHERE c.type='direct' LIMIT 1`, userID, targetID).Scan(&id)
 			if err == nil {
 				var status string
 				var creator int64
@@ -552,7 +617,7 @@ func (s *server) handleChats(w http.ResponseWriter, r *http.Request) {
 
 			// Боты могут свободно открывать личные чаты без дружбы и без ограничений приватности.
 			if !friends && !isBot {
-				privacy, err := s.getPrivacy(r.Context(), req.UserID)
+				privacy, err := s.getPrivacy(r.Context(), targetID)
 				if err != nil {
 					jsonErr(w, http.StatusInternalServerError, "internal", "could not check privacy")
 					return
@@ -572,7 +637,7 @@ func (s *server) handleChats(w http.ResponseWriter, r *http.Request) {
 				jsonErr(w, http.StatusInternalServerError, "internal", "could not open chat")
 				return
 			}
-			if _, err := s.pool.Exec(r.Context(), `INSERT INTO conversation_members (conversation_id,user_id) VALUES ($1,$2),($1,$3)`, id, userID, req.UserID); err != nil {
+			if _, err := s.pool.Exec(r.Context(), `INSERT INTO conversation_members (conversation_id,user_id) VALUES ($1,$2),($1,$3)`, id, userID, targetID); err != nil {
 				jsonErr(w, http.StatusInternalServerError, "internal", "could not open chat")
 				return
 			}
@@ -660,8 +725,12 @@ func (s *server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT m.id, m.body, m.created_at, u.id, ltrim(u.username, '@'), COALESCE(u.avatar_url, '/assets/noavatar.png')
-		FROM messages m JOIN users u ON u.id=m.sender_id
+		SELECT m.id, m.body, m.created_at, u.id, ltrim(u.username, '@'), COALESCE(u.avatar_url, '/assets/noavatar.png'),
+		       COALESCE(a.is_admin,false), COALESCE(a.is_moder,false), COALESCE(a.verifica,false),
+		       COALESCE(a.maxed_verifica,false), COALESCE(a.kittee_account,false)
+		FROM messages m
+		JOIN users u ON u.id=m.sender_id
+		LEFT JOIN advcusers a ON a.user_id=u.id
 		WHERE m.conversation_id=$1 ORDER BY m.created_at DESC LIMIT 50`, chatID)
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not load messages")
@@ -675,10 +744,15 @@ func (s *server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		var created time.Time
 		var login string
 		var avatar *string
-		if rows.Scan(&id, &body, &created, &senderID, &login, &avatar) == nil {
+		var admin, moder, verifica, maxed, account bool
+		if rows.Scan(&id, &body, &created, &senderID, &login, &avatar,
+			&admin, &moder, &verifica, &maxed, &account) == nil {
 			items = append(items, map[string]any{
 				"id": id, "body": s.decryptChatBody(body), "created_at": created,
-				"sender": map[string]any{"id": senderID, "login": login, "avatar_url": avatar},
+				"sender": map[string]any{
+					"id": senderID, "login": login, "avatar_url": avatar,
+					"badges": badgePaths(admin, moder, verifica, maxed, account),
+				},
 			})
 		}
 	}
@@ -689,25 +763,30 @@ func (s *server) handleFriends(w http.ResponseWriter, r *http.Request) {
 	userID := r.Context().Value(userIDKey).(int64)
 	if r.Method == http.MethodPost {
 		var req struct {
-			UserID int64 `json:"user_id"`
-			Accept bool  `json:"accept"`
+			UserID userRef `json:"user_id"`
+			Accept bool    `json:"accept"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.UserID == 0 || req.UserID == userID {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+			return
+		}
+		targetID, ok := s.resolveUserRef(r, string(req.UserID))
+		if !ok || targetID == userID {
 			jsonErr(w, http.StatusBadRequest, "bad_request", "invalid user")
 			return
 		}
 		if req.Accept {
-			_, err := s.pool.Exec(r.Context(), `UPDATE friendships SET status='accepted' WHERE user_id=$1 AND friend_id=$2`, req.UserID, userID)
+			_, err := s.pool.Exec(r.Context(), `UPDATE friendships SET status='accepted' WHERE user_id=$1 AND friend_id=$2`, targetID, userID)
 			if err != nil {
 				jsonErr(w, http.StatusInternalServerError, "internal", "could not accept request")
 				return
 			}
 		} else {
-			if s.areFriends(r.Context(), userID, req.UserID) {
+			if s.areFriends(r.Context(), userID, targetID) {
 				writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 				return
 			}
-			privacy, err := s.getPrivacy(r.Context(), req.UserID)
+			privacy, err := s.getPrivacy(r.Context(), targetID)
 			if err != nil {
 				jsonErr(w, http.StatusInternalServerError, "internal", "could not check privacy")
 				return
@@ -717,14 +796,14 @@ func (s *server) handleFriends(w http.ResponseWriter, r *http.Request) {
 				jsonErr(w, http.StatusForbidden, "friend_requests_disabled", "пользователь запретил заявки в друзья")
 				return
 			case "friends_of_friends":
-				if !s.areFriendsOfFriends(r.Context(), userID, req.UserID) {
+				if !s.areFriendsOfFriends(r.Context(), userID, targetID) {
 					jsonErr(w, http.StatusForbidden, "friends_of_friends_only", "заявку можно отправить только через друзей друзей")
 					return
 				}
 			}
 			_, err = s.pool.Exec(r.Context(), `
 				INSERT INTO friendships (user_id,friend_id) VALUES ($1,$2)
-				ON CONFLICT (user_id,friend_id) DO UPDATE SET status='pending'`, userID, req.UserID)
+				ON CONFLICT (user_id,friend_id) DO UPDATE SET status='pending'`, userID, targetID)
 			if err != nil {
 				jsonErr(w, http.StatusInternalServerError, "internal", "could not send request")
 				return
@@ -736,8 +815,12 @@ func (s *server) handleFriends(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := s.pool.Query(r.Context(), `
 		SELECT u.id, ltrim(u.username, '@'), COALESCE(u.avatar_url, '/assets/noavatar.png'), f.status,
-		       CASE WHEN f.user_id=$1 THEN 'outgoing' ELSE 'incoming' END AS direction
-		FROM friendships f JOIN users u ON u.id = CASE WHEN f.user_id=$1 THEN f.friend_id ELSE f.user_id END
+		       CASE WHEN f.user_id=$1 THEN 'outgoing' ELSE 'incoming' END AS direction,
+		       COALESCE(a.is_admin,false), COALESCE(a.is_moder,false), COALESCE(a.verifica,false),
+		       COALESCE(a.maxed_verifica,false), COALESCE(a.kittee_account,false)
+		FROM friendships f
+		JOIN users u ON u.id = CASE WHEN f.user_id=$1 THEN f.friend_id ELSE f.user_id END
+		LEFT JOIN advcusers a ON a.user_id = u.id
 		WHERE f.user_id=$1 OR f.friend_id=$1 ORDER BY f.created_at DESC`, userID)
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not load friends")
@@ -749,8 +832,13 @@ func (s *server) handleFriends(w http.ResponseWriter, r *http.Request) {
 		var id int64
 		var login, status, direction string
 		var avatar *string
-		if rows.Scan(&id, &login, &avatar, &status, &direction) == nil {
-			items = append(items, map[string]any{"id": id, "login": login, "avatar_url": avatar, "status": status, "direction": direction})
+		var admin, moder, verifica, maxed, account bool
+		if rows.Scan(&id, &login, &avatar, &status, &direction,
+			&admin, &moder, &verifica, &maxed, &account) == nil {
+			items = append(items, map[string]any{
+				"id": id, "login": login, "avatar_url": avatar, "status": status, "direction": direction,
+				"badges": badgePaths(admin, moder, verifica, maxed, account),
+			})
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"friends": items})
