@@ -83,6 +83,67 @@ func (s *server) handleProfile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, p)
 }
 
+type publicProfileResponse struct {
+	ID          int64     `json:"id"`
+	Login       string    `json:"login"`
+	DisplayName *string   `json:"display_name"`
+	AvatarURL   *string   `json:"avatar_url"`
+	BannerURL   *string   `json:"banner_url"`
+	Badges      []string  `json:"badges"`
+	Followers   int64     `json:"followers"`
+	Following   int64     `json:"following"`
+	Posts       int64     `json:"posts"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// handlePublicProfile отдаёт публичный профиль по username без авторизации.
+// Закрытые профили (profile_type=private) недоступны; почта и посты не отдаются.
+func (s *server) handlePublicProfile(w http.ResponseWriter, r *http.Request) {
+	username := strings.TrimSpace(r.PathValue("username"))
+	username = strings.TrimPrefix(username, "@")
+	if username == "" || len(username) > 100 {
+		jsonErr(w, http.StatusBadRequest, "invalid_username", "invalid username")
+		return
+	}
+	var p publicProfileResponse
+	var admin, moder, verifica, maxed, account bool
+	var profileType string
+	err := s.pool.QueryRow(r.Context(), `
+		SELECT u.id, ltrim(u.username, '@'), u.displayusername,
+		       COALESCE(u.avatar_url, '/assets/noavatar.png'),
+		       COALESCE(u.banner_url, '/assets/standartbanner.png'),
+		       COALESCE(u.created_at, u.updated_at, now()),
+		       COALESCE(a.is_admin,false), COALESCE(a.is_moder,false), COALESCE(a.verifica,false),
+		       COALESCE(a.maxed_verifica,false), COALESCE(a.kittee_account,false),
+		       (SELECT count(*) FROM followers f WHERE f.followed_id = u.id),
+		       (SELECT count(*) FROM followers f WHERE f.follower_id = u.id),
+		       (SELECT count(*) FROM posts p WHERE p.user_id = u.id),
+		       COALESCE(ps.profile_type, 'public')
+		FROM users u
+		LEFT JOIN advcusers a ON a.user_id = u.id
+		LEFT JOIN privacy_settings ps ON ps.user_id = u.id
+		WHERE u.id <> 0 AND lower(ltrim(u.username, '@')) = lower($1)
+		LIMIT 1`, username).
+		Scan(&p.ID, &p.Login, &p.DisplayName, &p.AvatarURL, &p.BannerURL, &p.CreatedAt,
+			&admin, &moder, &verifica, &maxed, &account,
+			&p.Followers, &p.Following, &p.Posts, &profileType)
+	if errors.Is(err, pgx.ErrNoRows) {
+		jsonErr(w, http.StatusNotFound, "not_found", "user not found")
+		return
+	}
+	if err != nil {
+		log.Printf("public profile query: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not load profile")
+		return
+	}
+	if profileType == "private" {
+		jsonErr(w, http.StatusForbidden, "profile_private", "профиль закрыт")
+		return
+	}
+	p.Badges = badgePaths(admin, moder, verifica, maxed, account)
+	writeJSON(w, http.StatusOK, p)
+}
+
 func (s *server) handleUserPosts(w http.ResponseWriter, r *http.Request) {
 	viewerID := r.Context().Value(userIDKey).(int64)
 	targetID, ok := pathID(r, "id")

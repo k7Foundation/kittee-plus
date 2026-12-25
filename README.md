@@ -93,6 +93,7 @@ curl http://127.0.0.1:8494/config
   Email передаётся в query (`?email=`) или JSON-теле (`{"email": "..."}`),
   либо подставляется из Bearer-сессии;
 - `GET /api/v1/feed/public`;
+- `GET /api/v1/public/users/{username}` — публичный профиль по username (без авторизации, только для открытого профиля; закрытый вернёт `403 profile_private`). Почта и посты не отдаются;
 - `GET /api/v1/legal` — список документов (политика конфиденциальности и условия использования) со ссылками;
 - `GET /api/v1/legal/privacy`, `GET /api/v1/legal/terms` — документ в JSON (`content` — Markdown);
   с `?format=markdown` возвращается чистый Markdown (`text/markdown`).

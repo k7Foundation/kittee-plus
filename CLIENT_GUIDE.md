@@ -288,6 +288,10 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
 - `POST /api/v1/me/password` — сменить пароль: `{"current_password": "...", "new_password": "..."}` (новый — минимум 8 символов).
 - `GET /api/v1/feed?limit=20&offset=0` — лента.
 - `GET /api/v1/feed/public?limit=20&offset=0` — публичная лента без авторизации.
+- `GET /api/v1/public/users/{username}` — публичный профиль по username без авторизации
+  (`id`, `login`, `display_name`, `avatar_url`, `banner_url`, `badges`, `followers`, `following`,
+  `posts`, `created_at`). Посты и почта не возвращаются; для закрытого профиля — `403 profile_private`.
+  Страница лендинга: `/u/` или `/u/{username}`.
 - `GET /api/v1/recommendations?limit=20&offset=0` — умная лента; у постов есть `score` и `reasons`.
 - `GET /api/v1/users/{id}/profile`, `GET /api/v1/users/{id}/posts`.
 - `POST|DELETE /api/v1/users/{id}/follow`.

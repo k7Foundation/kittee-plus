@@ -293,6 +293,7 @@ func main() {
 	mux.HandleFunc("POST /api/avatar", s.withAuth(s.handleAvatar))
 	mux.HandleFunc("POST /api/banner", s.withAuth(s.handleBanner))
 
+	mux.HandleFunc("GET /api/public/users/{username}", s.handlePublicProfile)
 	mux.HandleFunc("GET /api/users/{id}/profile", s.withAuth(s.handleProfile))
 	mux.HandleFunc("GET /api/users/{id}/posts", s.withAuth(s.handleUserPosts))
 	mux.HandleFunc("POST /api/users/{id}/follow", s.withAuth(s.handleFollow))

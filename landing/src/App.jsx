@@ -9,6 +9,7 @@ import { M3eList, M3eListItem } from '@m3e/react/list'
 import { M3eTheme } from '@m3e/react/theme'
 import AccountManager from './AccountManager.jsx'
 import LegalPage from './LegalPage.jsx'
+import PublicProfilePage from './PublicProfilePage.jsx'
 
 const GITHUB = 'https://github.com/k7Foundation/kittee-plus'
 
@@ -55,6 +56,21 @@ export default function App() {
 
   const s = stats?.stats || {}
   const pathname = (window.location.pathname.replace(/\/+$/, '') || '/')
+
+  const isPublicProfilePath = pathname === '/u' || pathname.startsWith('/u/')
+  if (isPublicProfilePath) {
+    let initialUsername = ''
+    if (pathname !== '/u' && pathname !== '/u/') {
+      initialUsername = pathname.slice(3)
+      try { initialUsername = decodeURIComponent(initialUsername) } catch { /* keep raw */ }
+    }
+    return (
+      <M3eTheme color="#7C8CFF" scheme="dark" strong-focus motion="expressive">
+        <PublicProfilePage initialUsername={initialUsername} />
+      </M3eTheme>
+    )
+  }
+
   const legalMode = pathname === '/terms' ? 'terms' : pathname === '/privacy' ? 'privacy' : pathname === '/legal' ? 'both' : null
 
   if (legalMode) {

@@ -223,6 +223,17 @@ server {
     }
 
     # Правовые документы: /terms, /privacy и общая страница /legal
+    # Публичный профиль по username: /u/ и /u/{username}
+    location = /u {
+        try_files /landing/index.html =404;
+        add_header Cache-Control "no-store, no-cache, must-revalidate";
+    }
+
+    location ^~ /u/ {
+        try_files /landing/index.html =404;
+        add_header Cache-Control "no-store, no-cache, must-revalidate";
+    }
+
     location = /terms {
         try_files /landing/index.html =404;
         add_header Cache-Control "no-store, no-cache, must-revalidate";
@@ -302,7 +313,9 @@ cp -r dist/* /var/www/kitteeplus/landing/
 Создавать публикации с компьютера нельзя — только в мобильном приложении Kittee.
 
 На лендинге также есть страницы правовых документов: `/terms` (условия использования),
-`/privacy` (политика конфиденциальности) и `/legal` (оба документа на одной странице).
+`/privacy` (политика конфиденциальности) и `/legal` (оба документа на одной странице),
+а также публичный профиль `/u/` (или сразу `/u/{username}`): по username открывается
+профиль пользователя, если у него открытый профиль. Посты и почта там не показываются.
 Текст берётся из API `/api/v1/legal/terms` и `/api/v1/legal/privacy`, то есть из локальных
 файлов инстанса `terms.md` и `privacy.md` (или шаблонов `terms.example.md` / `privacy.example.md`).
 Скрипт статистики `deploy/stats.php` в Git не входит (как и остальные live-конфиги) —
