@@ -8,6 +8,7 @@ import { M3eIcon } from '@m3e/react/icon'
 import { M3eList, M3eListItem } from '@m3e/react/list'
 import { M3eTheme } from '@m3e/react/theme'
 import AccountManager from './AccountManager.jsx'
+import AdminPanel from './AdminPanel.jsx'
 import LegalPage from './LegalPage.jsx'
 import PublicProfilePage from './PublicProfilePage.jsx'
 
@@ -56,6 +57,15 @@ export default function App() {
 
   const s = stats?.stats || {}
   const pathname = (window.location.pathname.replace(/\/+$/, '') || '/')
+
+  const isAdminPath = pathname === '/admin' || pathname.startsWith('/admin/')
+  if (isAdminPath) {
+    return (
+      <M3eTheme color="#7C8CFF" scheme="dark" strong-focus motion="expressive">
+        <AdminPanel />
+      </M3eTheme>
+    )
+  }
 
   const isPublicProfilePath = pathname === '/u' || pathname.startsWith('/u/')
   if (isPublicProfilePath) {

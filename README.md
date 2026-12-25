@@ -101,7 +101,8 @@ curl http://127.0.0.1:8494/config
 В ответах `POST /api/v1/login` (в `user`) и `GET /api/v1/me` есть `email_missing` —
 `true`, если на аккаунте нет почты. Клиент должен автоматически попросить указать почту
 и отправить её через `POST /api/v1/me/email`. Аккаунты без почты могут войти, даже если
-включено подтверждение почты.
+включено подтверждение почты. `GET /api/v1/me` также возвращает `is_admin` — есть ли
+у аккаунта доступ к админ-панели.
 
 С авторизацией (`Authorization: Bearer <token>`):
 
@@ -126,6 +127,18 @@ curl http://127.0.0.1:8494/config
 - `GET /api/v1/notifications?limit=&offset=` — уведомления и счётчик `unread`;
 - `POST /api/v1/notifications/{id}/read`, `POST /api/v1/notifications/read-all`;
 - `GET /api/v1/ws?token=<session_token>` — WebSocket-уведомления в реальном времени.
+
+Админ-панель (только `advcusers.is_admin`; остальным — `403 forbidden_admin`):
+
+- `GET /api/v1/admin/overview` — сводка: пользователи, активные, боты, админы, блокировки, публикации, комментарии, жалобы, активные MCP-токены;
+- `GET /api/v1/admin/users?q=&filter=&limit=&offset=` — поиск и список пользователей; `filter`: `admins`, `moderators`, `banned`, `bots`;
+- `PATCH /api/v1/admin/users/{id}` — роли, галочки и блокировка: `is_admin`, `is_moder`, `verifica`, `maxed_verifica`, `kittee_account`, `is_banned`, `banned_reason`. Снять админа с себя или заблокировать себя нельзя;
+- `GET /api/v1/admin/posts?q=&limit=&offset=` — все публикации (включая закрытые профили);
+- `DELETE /api/v1/admin/posts/{id}`, `DELETE /api/v1/admin/comments/{id}` — удалить публикацию или комментарий; открытые жалобы на цель помечаются `actioned`;
+- `GET /api/v1/admin/reports?status=&limit=&offset=`, `PATCH /api/v1/admin/reports/{id}` (`{"status":"open|reviewed|dismissed|actioned"}`) — разбор жалоб.
+
+Веб-панель: `/admin` на лендинге. Кнопка «Админ-панель» появляется в менеджере аккаунта
+только у администратора.
 
 ## Шифрование чатов
 

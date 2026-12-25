@@ -554,6 +554,7 @@ func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"account_migrated": kv,
 		"avatar_url":       avatarURL,
 		"badges":           badges,
+		"is_admin":         admin,
 		"advanced_banner":  advancedBanner,
 		"banner":           banner,
 	})

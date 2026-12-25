@@ -222,7 +222,17 @@ server {
         add_header Cache-Control "no-store, no-cache, must-revalidate";
     }
 
-    # Правовые документы: /terms, /privacy и общая страница /legal
+    # Админ-панель (лендинг проверяет права администратора через /api/v1/me)
+    location = /admin {
+        try_files /landing/index.html =404;
+        add_header Cache-Control "no-store, no-cache, must-revalidate";
+    }
+
+    location ^~ /admin/ {
+        try_files /landing/index.html =404;
+        add_header Cache-Control "no-store, no-cache, must-revalidate";
+    }
+
     # Публичный профиль по username: /u/ и /u/{username}
     location = /u {
         try_files /landing/index.html =404;
@@ -234,6 +244,7 @@ server {
         add_header Cache-Control "no-store, no-cache, must-revalidate";
     }
 
+    # Правовые документы: /terms, /privacy и общая страница /legal
     location = /terms {
         try_files /landing/index.html =404;
         add_header Cache-Control "no-store, no-cache, must-revalidate";
@@ -316,6 +327,8 @@ cp -r dist/* /var/www/kitteeplus/landing/
 `/privacy` (политика конфиденциальности) и `/legal` (оба документа на одной странице),
 а также публичный профиль `/u/` (или сразу `/u/{username}`): по username открывается
 профиль пользователя, если у него открытый профиль. Посты и почта там не показываются.
+Администраторам доступна страница `/admin` (и кнопка «Админ-панель» в менеджере аккаунта):
+пользователи, роли, блокировки, публикации и жалобы.
 Текст берётся из API `/api/v1/legal/terms` и `/api/v1/legal/privacy`, то есть из локальных
 файлов инстанса `terms.md` и `privacy.md` (или шаблонов `terms.example.md` / `privacy.example.md`).
 Скрипт статистики `deploy/stats.php` в Git не входит (как и остальные live-конфиги) —
@@ -331,7 +344,9 @@ PHP-FPM в nginx. Для приватного инстанса публичну�
 
 ```bash
 psql -h 127.0.0.1 -U kitteeplus -d kitteeplus
-UPDATE users SET is_admin = true WHERE username = '@ваш_логин';
+INSERT INTO advcusers (user_id, is_admin)
+SELECT id, true FROM users WHERE lower(username) = lower('@ваш_логин')
+ON CONFLICT (user_id) DO UPDATE SET is_admin = true;
 ```
 
 5. Проверьте основные запросы с токеном:
@@ -342,7 +357,11 @@ TOKEN='<токен из /login>'
 curl -H "Authorization: Bearer $TOKEN" $API/me
 curl -H "Authorization: Bearer $TOKEN" $API/feed
 curl -H "Authorization: Bearer $TOKEN" $API/legal
+curl -H "Authorization: Bearer $TOKEN" $API/admin/overview
 ```
+
+6. Откройте `https://plus.example.com/admin` — там должна открыться админ-панель.
+   В `GET /api/v1/me` у администратора будет `"is_admin": true`.
 
 ## 10. Обновление инстанса
 

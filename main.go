@@ -329,6 +329,16 @@ func main() {
 	mux.HandleFunc("/api/mcp/bots", s.withAuth(s.handleMCPBots))
 	mux.HandleFunc("/api/reports", s.withAuth(s.handleReports))
 
+	// Админ-панель (/admin на лендинге): доступ только при advcusers.is_admin.
+	mux.HandleFunc("GET /api/admin/overview", s.requireAdmin(s.handleAdminOverview))
+	mux.HandleFunc("GET /api/admin/users", s.requireAdmin(s.handleAdminUsers))
+	mux.HandleFunc("PATCH /api/admin/users/{id}", s.requireAdmin(s.handleAdminUserUpdate))
+	mux.HandleFunc("GET /api/admin/posts", s.requireAdmin(s.handleAdminPosts))
+	mux.HandleFunc("DELETE /api/admin/posts/{id}", s.requireAdmin(s.handleAdminPostDelete))
+	mux.HandleFunc("DELETE /api/admin/comments/{id}", s.requireAdmin(s.handleAdminCommentDelete))
+	mux.HandleFunc("GET /api/admin/reports", s.requireAdmin(s.handleAdminReports))
+	mux.HandleFunc("PATCH /api/admin/reports/{id}", s.requireAdmin(s.handleAdminReportUpdate))
+
 	mux.HandleFunc("GET /api/notifications", s.withAuth(s.handleNotifications))
 	mux.HandleFunc("POST /api/notifications/read-all", s.withAuth(s.handleNotificationRead))
 	mux.HandleFunc("POST /api/notifications/{id}/read", s.withAuth(s.handleNotificationRead))

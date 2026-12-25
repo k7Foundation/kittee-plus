@@ -1,0 +1,918 @@
+import { useCallback, useEffect, useState } from 'react'
+import { M3eAvatar } from '@m3e/react/avatar'
+import { M3eButton } from '@m3e/react/button'
+import { M3eCallout } from '@m3e/react/callout'
+import { M3eCard } from '@m3e/react/card'
+import { M3eDivider } from '@m3e/react/divider'
+import { M3eIcon } from '@m3e/react/icon'
+
+const API = '/api/v1'
+const TOKEN_KEY = 'kitteeplus_token'
+const DEFAULT_AVATAR = '/assets/noavatar.png'
+const PAGE_SIZE = 25
+
+const ERROR_TEXT = {
+  unauthorized: 'Нужно войти в аккаунт',
+  invalid_session: 'Сессия истекла — войдите заново',
+  forbidden_admin: 'Недостаточно прав администратора',
+  account_banned: 'Аккаунт заблокирован',
+  not_found: 'Не найдено',
+  cannot_remove_own_admin: 'Нельзя снять права администратора у самого себя',
+  cannot_ban_self: 'Нельзя заблокировать самого себя',
+  invalid_banned_reason: 'Причина блокировки слишком длинная',
+}
+
+const TABS = [
+  ['overview', 'Обзор', 'dashboard'],
+  ['users', 'Пользователи', 'group'],
+  ['posts', 'Публикации', 'article'],
+  ['reports', 'Жалобы', 'flag'],
+]
+
+const USER_FILTERS = [
+  ['all', 'Все'],
+  ['admins', 'Администраторы'],
+  ['moderators', 'Модераторы'],
+  ['banned', 'Заблокированные'],
+  ['bots', 'Боты'],
+]
+
+const REPORT_STATUSES = [
+  ['open', 'Открыта'],
+  ['reviewed', 'Просмотрена'],
+  ['dismissed', 'Отклонена'],
+  ['actioned', 'Действие принято'],
+]
+
+const REPORT_STATUS_LABEL = Object.fromEntries(REPORT_STATUSES)
+
+const TARGET_LABEL = {
+  post: 'Публикация',
+  comment: 'Комментарий',
+  user: 'Пользователь',
+  message: 'Сообщение',
+}
+
+const USER_FLAGS = [
+  ['is_admin', 'Администратор — доступ к админ-панели'],
+  ['is_moder', 'Модератор'],
+  ['verifica', 'Verified — галочка у имени'],
+  ['maxed_verifica', 'Max Verified — максимальная галочка'],
+  ['kittee_account', 'Kittee Account'],
+  ['is_banned', 'Заблокирован'],
+]
+
+function getToken() {
+  return localStorage.getItem(TOKEN_KEY) || ''
+}
+
+function formatDate(iso) {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return String(iso)
+  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(d)
+}
+
+function displayName(u) {
+  return (u?.display_name || u?.displayusername || u?.name || '').trim() || u?.login || 'Без имени'
+}
+
+function badgesFor(u) {
+  const list = []
+  if (u.is_admin) list.push('/assets/badge/Admin.png')
+  if (u.is_moder) list.push('/assets/badge/Moderator.png')
+  if (u.verifica) list.push('/assets/badge/Verified.png')
+  if (u.maxed_verifica || u.maxVerified) list.push('/assets/badge/MaxVerified.png')
+  if (u.kittee_account) list.push('/assets/badge/KitteeAccount.png')
+  return list
+}
+
+async function api(path, { method = 'GET', body } = {}) {
+  const token = getToken()
+  const headers = { 'Content-Type': 'application/json' }
+  if (token) headers.Authorization = `Bearer ${token}`
+  let response
+  try {
+    response = await fetch(API + path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      cache: 'no-store',
+    })
+  } catch {
+    throw new Error('Не удалось связаться с сервером')
+  }
+  let data = {}
+  try { data = await response.json() } catch { /* пустой ответ */ }
+  if (!response.ok) {
+    const err = new Error(ERROR_TEXT[data.code] || data.error || `Ошибка ${response.status}`)
+    err.code = data.code
+    err.status = response.status
+    throw err
+  }
+  return data
+}
+
+function Avatar({ url, size = 38 }) {
+  return (
+    <M3eAvatar className="avatar" style={{ '--m3e-avatar-size': `${size}px` }}>
+      <img
+        src={url || DEFAULT_AVATAR}
+        alt=""
+        onError={(e) => { if (!e.currentTarget.src.includes(DEFAULT_AVATAR)) e.currentTarget.src = DEFAULT_AVATAR }}
+      />
+    </M3eAvatar>
+  )
+}
+
+function Pager({ total, offset, loaded, onChange, busy }) {
+  if (total <= PAGE_SIZE) {
+    return <p className="muted adm-count">Всего: {total}</p>
+  }
+  const from = total === 0 ? 0 : offset + 1
+  const to = Math.min(offset + loaded, total)
+  return (
+    <div className="adm-pager">
+      <span className="muted adm-count">{from}–{to} из {total}</span>
+      <div className="adm-pager-btns">
+        <M3eButton variant="tonal" size="small" shape="round" disabled={busy || offset <= 0}
+          onClick={() => onChange(Math.max(0, offset - PAGE_SIZE))}>
+          Назад
+        </M3eButton>
+        <M3eButton variant="tonal" size="small" shape="round" disabled={busy || offset + loaded >= total}
+          onClick={() => onChange(offset + PAGE_SIZE)}>
+          Вперёд
+        </M3eButton>
+      </div>
+    </div>
+  )
+}
+
+export default function AdminPanel() {
+  const [authState, setAuthState] = useState('checking')
+  const [me, setMe] = useState(null)
+  const [authError, setAuthError] = useState('')
+  const [tab, setTab] = useState('overview')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [actionBusy, setActionBusy] = useState(false)
+
+  const [overview, setOverview] = useState(null)
+  const [overviewBusy, setOverviewBusy] = useState(false)
+
+  const [userSearch, setUserSearch] = useState('')
+  const [userQuery, setUserQuery] = useState('')
+  const [userFilter, setUserFilter] = useState('all')
+  const [userOffset, setUserOffset] = useState(0)
+  const [users, setUsers] = useState({ items: [], total: 0 })
+  const [usersBusy, setUsersBusy] = useState(false)
+  const [selectedUser, setSelectedUser] = useState(null)
+
+  const [postSearch, setPostSearch] = useState('')
+  const [postQuery, setPostQuery] = useState('')
+  const [postOffset, setPostOffset] = useState(0)
+  const [posts, setPosts] = useState({ items: [], total: 0 })
+  const [postsBusy, setPostsBusy] = useState(false)
+  const [confirmPostId, setConfirmPostId] = useState(null)
+
+  const [reportStatus, setReportStatus] = useState('all')
+  const [reportOffset, setReportOffset] = useState(0)
+  const [reports, setReports] = useState({ items: [], total: 0 })
+  const [reportsBusy, setReportsBusy] = useState(false)
+  const [reportDeleteId, setReportDeleteId] = useState(null)
+
+  const clearMessages = () => { setError(''); setNotice('') }
+
+  useEffect(() => {
+    let active = true
+    document.title = 'Админ-панель · Kittee Plus'
+    if (!getToken()) {
+      setAuthState('denied')
+      setAuthError('Войдите в аккаунт администратора через менеджер аккаунта на главной.')
+      return () => { active = false }
+    }
+    api('/me')
+      .then((data) => {
+        if (!active) return
+        if (!data.is_admin) {
+          setAuthState('denied')
+          setAuthError('Недостаточно прав: этот аккаунт не является администратором.')
+          return
+        }
+        setMe(data)
+        setAuthState('ok')
+      })
+      .catch((e) => {
+        if (!active) return
+        setAuthState('denied')
+        setAuthError(e.message)
+      })
+    return () => { active = false }
+  }, [])
+
+  const logout = () => {
+    localStorage.removeItem(TOKEN_KEY)
+    window.location.assign('/')
+  }
+
+  const loadOverview = useCallback(async () => {
+    setOverviewBusy(true)
+    try {
+      const data = await api('/admin/overview')
+      setOverview(data.stats || null)
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setOverviewBusy(false)
+    }
+  }, [])
+
+  const loadUsers = useCallback(async () => {
+    setUsersBusy(true)
+    try {
+      const params = new URLSearchParams({
+        limit: String(PAGE_SIZE),
+        offset: String(userOffset),
+        q: userQuery,
+      })
+      if (userFilter !== 'all') params.set('filter', userFilter)
+      const data = await api(`/admin/users?${params.toString()}`)
+      setUsers({ items: data.users || [], total: data.total || 0 })
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setUsersBusy(false)
+    }
+  }, [userQuery, userFilter, userOffset])
+
+  const loadPosts = useCallback(async () => {
+    setPostsBusy(true)
+    try {
+      const params = new URLSearchParams({
+        limit: String(PAGE_SIZE),
+        offset: String(postOffset),
+        q: postQuery,
+      })
+      const data = await api(`/admin/posts?${params.toString()}`)
+      setPosts({ items: data.posts || [], total: data.total || 0 })
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setPostsBusy(false)
+    }
+  }, [postQuery, postOffset])
+
+  const loadReports = useCallback(async () => {
+    setReportsBusy(true)
+    try {
+      const params = new URLSearchParams({
+        limit: String(PAGE_SIZE),
+        offset: String(reportOffset),
+        status: reportStatus,
+      })
+      const data = await api(`/admin/reports?${params.toString()}`)
+      setReports({ items: data.reports || [], total: data.total || 0 })
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setReportsBusy(false)
+    }
+  }, [reportStatus, reportOffset])
+
+  useEffect(() => {
+    if (authState === 'ok' && tab === 'overview') loadOverview()
+  }, [authState, tab, loadOverview])
+
+  useEffect(() => {
+    if (authState === 'ok' && tab === 'users') loadUsers()
+  }, [authState, tab, loadUsers])
+
+  useEffect(() => {
+    if (authState === 'ok' && tab === 'posts') loadPosts()
+  }, [authState, tab, loadPosts])
+
+  useEffect(() => {
+    if (authState === 'ok' && tab === 'reports') loadReports()
+  }, [authState, tab, loadReports])
+
+  const runAction = async (fn, successMessage) => {
+    clearMessages()
+    setActionBusy(true)
+    try {
+      await fn()
+      if (successMessage) setNotice(successMessage)
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  const submitUserSearch = (event) => {
+    event.preventDefault()
+    clearMessages()
+    const next = userSearch.trim()
+    if (next === userQuery && userOffset === 0) loadUsers()
+    else {
+      setUserOffset(0)
+      setUserQuery(next)
+    }
+  }
+
+  const changeUserFilter = (value) => {
+    clearMessages()
+    setUserFilter(value)
+    setUserOffset(0)
+  }
+
+  const openUserEditor = (u) => {
+    clearMessages()
+    setSelectedUser({
+      ...u,
+      banned_reason: u.banned_reason || '',
+    })
+  }
+
+  const toggleSelectedFlag = (key) => {
+    setSelectedUser((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  const saveUser = () => {
+    if (!selectedUser) return
+    runAction(async () => {
+      await api(`/admin/users/${selectedUser.id}`, {
+        method: 'PATCH',
+        body: {
+          is_admin: !!selectedUser.is_admin,
+          is_moder: !!selectedUser.is_moder,
+          verifica: !!selectedUser.verifica,
+          maxed_verifica: !!selectedUser.maxed_verifica,
+          kittee_account: !!selectedUser.kittee_account,
+          is_banned: !!selectedUser.is_banned,
+          banned_reason: selectedUser.is_banned ? (selectedUser.banned_reason || '').trim() : '',
+        },
+      })
+      setSelectedUser(null)
+      await loadUsers()
+    }, 'Пользователь обновлён')
+  }
+
+  const submitPostSearch = (event) => {
+    event.preventDefault()
+    clearMessages()
+    const next = postSearch.trim()
+    if (next === postQuery && postOffset === 0) loadPosts()
+    else {
+      setPostOffset(0)
+      setPostQuery(next)
+    }
+  }
+
+  const deletePost = (id) => {
+    runAction(async () => {
+      await api(`/admin/posts/${id}`, { method: 'DELETE' })
+      setConfirmPostId(null)
+      await loadPosts()
+    }, 'Публикация удалена')
+  }
+
+  const changeReportStatusFilter = (value) => {
+    clearMessages()
+    setReportStatus(value)
+    setReportOffset(0)
+  }
+
+  const updateReportStatus = (id, status) => {
+    runAction(async () => {
+      await api(`/admin/reports/${id}`, { method: 'PATCH', body: { status } })
+      await loadReports()
+    }, `Статус жалобы: ${REPORT_STATUS_LABEL[status] || status}`)
+  }
+
+  const deleteReportTarget = (rep) => {
+    if (rep.target_type !== 'post' && rep.target_type !== 'comment') return
+    const path = rep.target_type === 'post' ? 'posts' : 'comments'
+    runAction(async () => {
+      await api(`/admin/${path}/${rep.target_id}`, { method: 'DELETE' })
+      setReportDeleteId(null)
+      await loadReports()
+    }, rep.target_type === 'post' ? 'Публикация удалена, жалоба обработана' : 'Комментарий удалён, жалоба обработана')
+  }
+
+  const openReportUser = (rep) => {
+    const login = (rep.target_excerpt || '').replace(/^@+/, '')
+    clearMessages()
+    setTab('users')
+    setUserSearch(login)
+    setUserQuery(login)
+    setUserFilter('all')
+    setUserOffset(0)
+  }
+
+  if (authState === 'checking') {
+    return (
+      <div className="adm-page">
+        <header className="adm-top">
+          <a href="/" className="adm-brand" aria-label="Kittee Plus — на главную">
+            <img className="logo" src="/assets/TextLogo.png" alt="Kittee Plus" />
+          </a>
+        </header>
+        <p className="muted">Проверка доступа…</p>
+      </div>
+    )
+  }
+
+  if (authState !== 'ok') {
+    return (
+      <div className="adm-page">
+        <header className="adm-top">
+          <a href="/" className="adm-brand" aria-label="Kittee Plus — на главную">
+            <img className="logo" src="/assets/TextLogo.png" alt="Kittee Plus" />
+          </a>
+          <M3eButton variant="tonal" size="small" shape="round" href="/">
+            <M3eIcon slot="leading" variant="rounded" name="home" />
+            На главную
+          </M3eButton>
+        </header>
+        <M3eCard variant="filled" className="adm-access-card">
+          <div slot="content" className="adm-access">
+            <div className="panel-head">
+              <M3eIcon variant="rounded" name="admin_panel_settings" />
+              <h1>Админ-панель</h1>
+            </div>
+            <M3eCallout variant="warning">
+              <span slot="label">Доступ ограничен</span>
+              {authError || 'Требуются права администратора'}
+            </M3eCallout>
+            <p className="muted adm-access-text">
+              Откройте менеджер аккаунта на главной странице и войдите под аккаунтом администратора.
+            </p>
+            <div>
+              <M3eButton variant="filled" size="medium" shape="round" href="/">
+                <M3eIcon slot="leading" variant="rounded" name="manage_accounts" />
+                Открыть главную
+              </M3eButton>
+            </div>
+          </div>
+        </M3eCard>
+      </div>
+    )
+  }
+
+  const bannerBadges = selectedUser ? badgesFor(selectedUser) : []
+  const selfEditing = selectedUser && me && selectedUser.id === me.id
+
+  return (
+    <div className="adm-page">
+      <header className="adm-top">
+        <a href="/" className="adm-brand" aria-label="Kittee Plus — на главную">
+          <img className="logo" src="/assets/TextLogo.png" alt="Kittee Plus" />
+        </a>
+        <div className="adm-top-actions">
+          <span className="muted adm-me">Админ: {displayName(me)}</span>
+          <M3eButton variant="tonal" size="small" shape="round" href="/">
+            <M3eIcon slot="leading" variant="rounded" name="home" />
+            На главную
+          </M3eButton>
+          <M3eButton variant="text" size="small" shape="round" onClick={logout}>
+            <M3eIcon slot="leading" variant="rounded" name="logout" />
+            Выйти
+          </M3eButton>
+        </div>
+      </header>
+
+      <div className="adm-title">
+        <div className="panel-head adm-title-head">
+          <M3eIcon variant="rounded" name="admin_panel_settings" />
+          <h1>Админ-панель</h1>
+        </div>
+        <p className="muted adm-lead">
+          Управление пользователями, публикациями и жалобами инстанса Kittee Plus.
+        </p>
+      </div>
+
+      {error && (
+        <M3eCallout variant="error" className="adm-callout">
+          <span slot="label">Ошибка</span>{error}
+        </M3eCallout>
+      )}
+      {notice && (
+        <M3eCallout variant="info" className="adm-callout">
+          <span slot="label">Готово</span>{notice}
+        </M3eCallout>
+      )}
+
+      <div className="adm-tabs" role="tablist" aria-label="Разделы админ-панели">
+        {TABS.map(([key, label, icon]) => (
+          <M3eButton
+            key={key}
+            variant={tab === key ? 'filled' : 'tonal'}
+            size="small"
+            shape="round"
+            onClick={() => { setTab(key); clearMessages() }}
+          >
+            <M3eIcon slot="leading" variant="rounded" name={icon} />
+            {label}
+            {key === 'reports' && overview?.open_reports > 0 && (
+              <span className="adm-tab-count">{overview.open_reports}</span>
+            )}
+          </M3eButton>
+        ))}
+      </div>
+
+      {tab === 'overview' && (
+        <div className="adm-panel">
+          {!overview && overviewBusy && <p className="muted">Загрузка статистики…</p>}
+          {overview && (
+            <>
+              <div className="adm-stats-grid">
+                <div className="adm-stat"><b>{overview.users}</b><span>пользователей</span></div>
+                <div className="adm-stat"><b>{overview.active_users}</b><span>активных</span></div>
+                <div className="adm-stat"><b>{overview.posts}</b><span>публикаций</span></div>
+                <div className="adm-stat"><b>{overview.comments}</b><span>комментариев</span></div>
+                <div className="adm-stat"><b>{overview.open_reports}</b><span>открытых жалоб</span></div>
+                <div className="adm-stat"><b>{overview.reports}</b><span>всего жалоб</span></div>
+                <div className="adm-stat"><b>{overview.banned_users}</b><span>заблокировано</span></div>
+                <div className="adm-stat"><b>{overview.admins}</b><span>администраторов</span></div>
+                <div className="adm-stat"><b>{overview.bots}</b><span>ботов</span></div>
+                <div className="adm-stat"><b>{overview.active_tokens}</b><span>активных MCP-токенов</span></div>
+              </div>
+              <M3eCard variant="filled" className="adm-info-card">
+                <div slot="content" className="adm-info">
+                  <div className="panel-head">
+                    <M3eIcon variant="rounded" name="shield" />
+                    <h2>Что можно делать</h2>
+                  </div>
+                  <ul className="adm-info-list">
+                    <li>Искать пользователей, выдавать и снимать роли, галочки и блокировку.</li>
+                    <li>Просматривать и удалять любые публикации, включая публикации из закрытых профилей.</li>
+                    <li>Разбирать жалобы: менять статус и удалять нарушающие публикации или комментарии.</li>
+                  </ul>
+                  <p className="muted adm-info-note">
+                    Доступ к API имеют только аккаунты с флагом администратора. Снять права или заблокировать себя нельзя.
+                  </p>
+                </div>
+              </M3eCard>
+            </>
+          )}
+        </div>
+      )}
+
+      {tab === 'users' && (
+        <div className="adm-panel">
+          {selectedUser && (
+            <M3eCard variant="filled" className="adm-editor-card">
+              <div slot="content" className="adm-editor">
+                <div className="adm-editor-head">
+                  <div className="adm-identity">
+                    <Avatar url={selectedUser.avatar_url} size={52} />
+                    <div>
+                      <div className="adm-row-title">
+                        <strong>{displayName(selectedUser)}</strong>
+                        {bannerBadges.map((b) => <img key={b} className="adm-badge-img" src={b} alt="" />)}
+                      </div>
+                      <span className="muted">@{selectedUser.login} · ID {selectedUser.id} · {selectedUser.email || 'без почты'}</span>
+                    </div>
+                  </div>
+                  <M3eButton variant="text" size="small" shape="round" onClick={() => setSelectedUser(null)}>
+                    Закрыть
+                  </M3eButton>
+                </div>
+                <M3eDivider />
+                <div className="adm-flags">
+                  {USER_FLAGS.map(([key, label]) => {
+                    const locked = selfEditing && (key === 'is_admin' || key === 'is_banned')
+                    return (
+                      <label key={key} className={`adm-check${locked ? ' adm-check-locked' : ''}`}>
+                        <input
+                          type="checkbox"
+                          checked={!!selectedUser[key]}
+                          disabled={actionBusy || locked}
+                          onChange={() => toggleSelectedFlag(key)}
+                        />
+                        <span>{label}</span>
+                      </label>
+                    )
+                  })}
+                </div>
+                {selectedUser.is_banned && (
+                  <label className="acct-field" htmlFor="adm-ban-reason">
+                    <span>Причина блокировки (показывается пользователю)</span>
+                    <input
+                      id="adm-ban-reason"
+                      className="acct-input"
+                      type="text"
+                      value={selectedUser.banned_reason}
+                      disabled={actionBusy}
+                      placeholder="Например: спам или нарушение правил"
+                      onChange={(e) => setSelectedUser({ ...selectedUser, banned_reason: e.target.value })}
+                    />
+                  </label>
+                )}
+                {selfEditing && (
+                  <p className="muted adm-hint">Нельзя снять права администратора или заблокировать собственный аккаунт.</p>
+                )}
+                <div className="acct-actions">
+                  <M3eButton variant="filled" size="small" shape="round" disabled={actionBusy} onClick={saveUser}>
+                    <M3eIcon slot="leading" variant="rounded" name="save" />
+                    Сохранить
+                  </M3eButton>
+                  <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy}
+                    onClick={() => setSelectedUser(null)}>
+                    Отмена
+                  </M3eButton>
+                </div>
+              </div>
+            </M3eCard>
+          )}
+
+          <form className="adm-toolbar" onSubmit={submitUserSearch}>
+            <label className="acct-field adm-search" htmlFor="adm-user-search">
+              <span>Поиск пользователей</span>
+              <input
+                id="adm-user-search"
+                className="acct-input"
+                type="text"
+                value={userSearch}
+                placeholder="username, имя или почта"
+                autoComplete="off"
+                onChange={(e) => setUserSearch(e.target.value)}
+              />
+            </label>
+            <label className="acct-field adm-filter" htmlFor="adm-user-filter">
+              <span>Фильтр</span>
+              <select
+                id="adm-user-filter"
+                className="acct-input acct-select"
+                value={userFilter}
+                onChange={(e) => changeUserFilter(e.target.value)}
+              >
+                {USER_FILTERS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+            <M3eButton variant="filled" size="medium" shape="round" type="submit" disabled={usersBusy}>
+              <M3eIcon slot="leading" variant="rounded" name="search" />
+              Найти
+            </M3eButton>
+          </form>
+
+          <div className="adm-list-head">
+            <h2>Пользователи</h2>
+            <span className="muted adm-count">Всего: {users.total}</span>
+          </div>
+          {usersBusy && <p className="muted">Загрузка пользователей…</p>}
+          {!usersBusy && users.items.length === 0 && (
+            <p className="muted adm-empty">Пользователи не найдены.</p>
+          )}
+          <div className="adm-list">
+            {users.items.map((u) => (
+              <div className="adm-row" key={u.id}>
+                <Avatar url={u.avatar_url} size={40} />
+                <div className="adm-row-main">
+                  <div className="adm-row-title">
+                    <strong>{displayName(u)}</strong>
+                    {badgesFor(u).map((b) => <img key={b} className="adm-badge-img" src={b} alt="" />)}
+                    {u.is_banned && <span className="adm-status-danger">заблокирован</span>}
+                    {u.is_bot && <span className="adm-status">бот</span>}
+                  </div>
+                  <div className="adm-row-sub">
+                    <span>@{u.login}</span>
+                    <span>ID {u.id}</span>
+                    <span>{u.email || 'без почты'}{u.email ? (u.email_verified ? ' · подтверждена' : ' · не подтверждена') : ''}</span>
+                    <span>с {formatDate(u.created_at)}</span>
+                    {u.last_login_at && <span>вход {formatDate(u.last_login_at)}</span>}
+                  </div>
+                  {u.is_banned && u.banned_reason && (
+                    <div className="adm-ban-reason">Причина: {u.banned_reason}</div>
+                  )}
+                </div>
+                <M3eButton variant="tonal" size="small" shape="round" onClick={() => openUserEditor(u)}>
+                  <M3eIcon slot="leading" variant="rounded" name="edit" />
+                  Изменить
+                </M3eButton>
+              </div>
+            ))}
+          </div>
+          <Pager
+            total={users.total}
+            offset={userOffset}
+            loaded={users.items.length}
+            onChange={(next) => { clearMessages(); setUserOffset(next) }}
+            busy={usersBusy}
+          />
+        </div>
+      )}
+
+      {tab === 'posts' && (
+        <div className="adm-panel">
+          <form className="adm-toolbar" onSubmit={submitPostSearch}>
+            <label className="acct-field adm-search" htmlFor="adm-post-search">
+              <span>Поиск публикаций</span>
+              <input
+                id="adm-post-search"
+                className="acct-input"
+                type="text"
+                value={postSearch}
+                placeholder="текст публикации или username автора"
+                autoComplete="off"
+                onChange={(e) => setPostSearch(e.target.value)}
+              />
+            </label>
+            <M3eButton variant="filled" size="medium" shape="round" type="submit" disabled={postsBusy}>
+              <M3eIcon slot="leading" variant="rounded" name="search" />
+              Найти
+            </M3eButton>
+          </form>
+
+          <div className="adm-list-head">
+            <h2>Публикации</h2>
+            <span className="muted adm-count">Всего: {posts.total}</span>
+          </div>
+          {postsBusy && <p className="muted">Загрузка публикаций…</p>}
+          {!postsBusy && posts.items.length === 0 && (
+            <p className="muted adm-empty">Публикации не найдены.</p>
+          )}
+          <div className="adm-list">
+            {posts.items.map((p) => (
+              <article className="adm-post" key={p.id}>
+                <div className="adm-post-head">
+                  <div className="adm-identity">
+                    <Avatar url={p.author_avatar_url} size={38} />
+                    <div>
+                      <div className="adm-row-title">
+                        <strong>{p.author_name || p.author_login || 'Без имени'}</strong>
+                        <span className="muted">@{p.author_login || 'unknown'} · ID {p.user_id}</span>
+                      </div>
+                      <div className="adm-row-sub">
+                        <span>Публикация #{p.id}</span>
+                        <span>{formatDate(p.created_at)}</span>
+                        {p.ai_generated && <span>AI</span>}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="adm-post-actions">
+                    {confirmPostId === p.id ? (
+                      <>
+                        <M3eButton variant="filled" size="small" shape="round" disabled={actionBusy}
+                          onClick={() => deletePost(p.id)}>
+                          Точно удалить
+                        </M3eButton>
+                        <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy}
+                          onClick={() => setConfirmPostId(null)}>
+                          Отмена
+                        </M3eButton>
+                      </>
+                    ) : (
+                      <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy}
+                        onClick={() => { clearMessages(); setConfirmPostId(p.id) }}>
+                        <M3eIcon slot="leading" variant="rounded" name="delete" />
+                        Удалить
+                      </M3eButton>
+                    )}
+                  </div>
+                </div>
+                <div className="adm-post-body">{p.body}</div>
+                <div className="adm-post-meta muted">
+                  <span>♥ {p.likes}</span>
+                  <span>💬 {p.comments}</span>
+                  {p.images > 0 && <span>🖼 {p.images}</span>}
+                </div>
+              </article>
+            ))}
+          </div>
+          <Pager
+            total={posts.total}
+            offset={postOffset}
+            loaded={posts.items.length}
+            onChange={(next) => { clearMessages(); setPostOffset(next) }}
+            busy={postsBusy}
+          />
+        </div>
+      )}
+
+      {tab === 'reports' && (
+        <div className="adm-panel">
+          <div className="adm-toolbar adm-toolbar-reports">
+            <label className="acct-field adm-filter" htmlFor="adm-report-status">
+              <span>Статус жалоб</span>
+              <select
+                id="adm-report-status"
+                className="acct-input acct-select"
+                value={reportStatus}
+                onChange={(e) => changeReportStatusFilter(e.target.value)}
+              >
+                <option value="all">Все</option>
+                {REPORT_STATUSES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+            <M3eButton variant="tonal" size="small" shape="round" disabled={reportsBusy}
+              onClick={() => { clearMessages(); loadReports() }}>
+              <M3eIcon slot="leading" variant="rounded" name="refresh" />
+              Обновить
+            </M3eButton>
+          </div>
+
+          <div className="adm-list-head">
+            <h2>Жалобы</h2>
+            <span className="muted adm-count">Всего: {reports.total}</span>
+          </div>
+          {reportsBusy && <p className="muted">Загрузка жалоб…</p>}
+          {!reportsBusy && reports.items.length === 0 && (
+            <p className="muted adm-empty">Жалоб нет.</p>
+          )}
+          <div className="adm-list">
+            {reports.items.map((rep) => (
+              <article className="adm-report" key={rep.id}>
+                <div className="adm-report-head">
+                  <div className="adm-row-title">
+                    <strong>Жалоба #{rep.id}</strong>
+                    <span className={`adm-status adm-status-${rep.status}`}>
+                      {REPORT_STATUS_LABEL[rep.status] || rep.status}
+                    </span>
+                  </div>
+                  <span className="muted adm-report-date">{formatDate(rep.created_at)}</span>
+                </div>
+                <div className="adm-report-target">
+                  <span className="adm-target-type">{TARGET_LABEL[rep.target_type] || rep.target_type} #{rep.target_id}</span>
+                  {rep.target_excerpt && <span className="adm-target-excerpt">{rep.target_excerpt}</span>}
+                </div>
+                <div className="adm-report-reason">
+                  <b>Причина:</b> {rep.reason}
+                </div>
+                {rep.details && <div className="adm-report-details"><b>Детали:</b> {rep.details}</div>}
+                <div className="adm-row-sub">
+                  <span>Отправитель: @{rep.reporter_login || rep.reporter_id}</span>
+                  {rep.reviewed_at && (
+                    <span>
+                      Рассмотрена: {formatDate(rep.reviewed_at)}
+                      {rep.reviewed_by_login ? ` · @${rep.reviewed_by_login}` : ''}
+                    </span>
+                  )}
+                </div>
+                <div className="adm-report-actions">
+                  {rep.status !== 'actioned' && (
+                    <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy}
+                      onClick={() => updateReportStatus(rep.id, 'actioned')}>
+                      Действие принято
+                    </M3eButton>
+                  )}
+                  {rep.status !== 'reviewed' && rep.status !== 'actioned' && (
+                    <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy}
+                      onClick={() => updateReportStatus(rep.id, 'reviewed')}>
+                      Просмотрена
+                    </M3eButton>
+                  )}
+                  {rep.status !== 'dismissed' && (
+                    <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy}
+                      onClick={() => updateReportStatus(rep.id, 'dismissed')}>
+                      Отклонить
+                    </M3eButton>
+                  )}
+                  {rep.status !== 'open' && (
+                    <M3eButton variant="text" size="small" shape="round" disabled={actionBusy}
+                      onClick={() => updateReportStatus(rep.id, 'open')}>
+                      Переоткрыть
+                    </M3eButton>
+                  )}
+                  {(rep.target_type === 'post' || rep.target_type === 'comment') && (
+                    reportDeleteId === rep.id ? (
+                      <>
+                        <M3eButton variant="filled" size="small" shape="round" disabled={actionBusy}
+                          onClick={() => deleteReportTarget(rep)}>
+                          Точно удалить {rep.target_type === 'post' ? 'публикацию' : 'комментарий'}
+                        </M3eButton>
+                        <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy}
+                          onClick={() => setReportDeleteId(null)}>
+                          Отмена
+                        </M3eButton>
+                      </>
+                    ) : (
+                      <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy}
+                        onClick={() => { clearMessages(); setReportDeleteId(rep.id) }}>
+                        <M3eIcon slot="leading" variant="rounded" name="delete" />
+                        Удалить {rep.target_type === 'post' ? 'публикацию' : 'комментарий'}
+                      </M3eButton>
+                    )
+                  )}
+                  {rep.target_type === 'user' && rep.target_excerpt && (
+                    <M3eButton variant="tonal" size="small" shape="round" disabled={actionBusy}
+                      onClick={() => openReportUser(rep)}>
+                      Открыть пользователя
+                    </M3eButton>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+          <Pager
+            total={reports.total}
+            offset={reportOffset}
+            loaded={reports.items.length}
+            onChange={(next) => { clearMessages(); setReportOffset(next) }}
+            busy={reportsBusy}
+          />
+        </div>
+      )}
+    </div>
+  )
+}

@@ -447,6 +447,12 @@ export default function AccountManager({ onClose }) {
             </p>
           </div>
           <div className="acct-head-actions">
+            {me?.is_admin && (
+              <M3eButton variant="filled" size="small" shape="round" onClick={() => window.location.assign('/admin')}>
+                <M3eIcon slot="leading" variant="rounded" name="admin_panel_settings" />
+                Админ-панель
+              </M3eButton>
+            )}
             {me && (
               <M3eButton variant="outlined" size="small" shape="round" onClick={() => logout('Вы вышли из аккаунта')}>
                 <M3eIcon slot="leading" variant="rounded" name="logout" />
