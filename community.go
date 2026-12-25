@@ -54,7 +54,7 @@ func (s *server) handleProfile(w http.ResponseWriter, r *http.Request) {
 	var p profileResponse
 	var admin, moder, verifica, maxed, account bool
 	err := s.pool.QueryRow(r.Context(), `
-		SELECT u.id, ltrim(u.username, '@'), COALESCE(u.email, ''), u.displayusername, COALESCE(u.avatar_url, '/assets/noavatar.png'), COALESCE(u.banner_url, '/assets/standartbanner.png'), u.created_at,
+		SELECT u.id, ltrim(u.username, '@'), COALESCE(u.email, ''), u.displayusername, COALESCE(u.avatar_url, '/assets/noavatar.png'), COALESCE(u.banner_url, '/assets/standartbanner.png'), COALESCE(u.created_at, u.updated_at, now()),
 		       COALESCE(a.is_admin,false), COALESCE(a.is_moder,false), COALESCE(a.verifica,false),
 		       COALESCE(a.maxed_verifica,false), COALESCE(a.kittee_account,false),
 		       (SELECT count(*) FROM followers f WHERE f.followed_id = u.id),
