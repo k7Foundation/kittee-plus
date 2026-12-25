@@ -13,6 +13,7 @@ import LegalPage from './LegalPage.jsx'
 import PublicProfilePage from './PublicProfilePage.jsx'
 
 const GITHUB = 'https://github.com/k7Foundation/kittee-plus'
+const ANDROID_REPO = 'https://github.com/k7Foundation/kittee-plus-android'
 
 function formatLocal(iso) {
   if (!iso) return ''
@@ -188,13 +189,19 @@ export default function App() {
                   <div slot="supporting-text">GitHub</div>
                   <M3eButton slot="trailing" variant="text" size="small" href={GITHUB} target="_blank" rel="noopener">Открыть</M3eButton>
                 </M3eListItem>
+                <M3eListItem className="m3e-row">
+                  <M3eAvatar slot="leading" className="avatar">A</M3eAvatar>
+                  <div>Android-клиент</div>
+                  <div slot="supporting-text">GitHub</div>
+                  <M3eButton slot="trailing" variant="text" size="small" href={ANDROID_REPO} target="_blank" rel="noopener">Открыть</M3eButton>
+                </M3eListItem>
               </M3eList>
             </div>
           </M3eCard>
         </div>
 
         <footer className="foot">
-          <span>Kittee Plus · публичная страница инстанса</span>
+          <span>Kittee Plus · публичная страница инстанса · мессенджер некоммерческий (без рекламы)</span>
           <nav className="foot-links" aria-label="Правовые документы">
             <a href="/terms">Условия использования</a>
             <a href="/privacy">Политика конфиденциальности</a>

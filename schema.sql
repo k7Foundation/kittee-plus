@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS posts (
 );
 
 CREATE INDEX IF NOT EXISTS posts_user_id_idx ON posts (user_id);
+CREATE INDEX IF NOT EXISTS posts_user_created_idx ON posts (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS posts_created_at_idx ON posts (created_at DESC);
 
 DROP TRIGGER IF EXISTS posts_set_updated_at ON posts;
@@ -225,6 +226,9 @@ CREATE TABLE IF NOT EXISTS conversation_members (
     joined_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (conversation_id, user_id)
 );
+
+CREATE INDEX IF NOT EXISTS conversation_members_user_idx
+    ON conversation_members (user_id, conversation_id);
 
 CREATE TABLE IF NOT EXISTS messages (
     id              BIGSERIAL PRIMARY KEY,
