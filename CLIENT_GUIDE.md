@@ -343,6 +343,11 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
   `GET /api/v1/users/{id}/following` = subscriptions.
 - Ошибки: `401` без токена, `404` неизвестный пользователь, `400 bad_request`
   при подписке на себя. Подписка на себя через `/follow` тоже запрещена.
+- Списки подчиняются приватности: `who_can_see_subscriptions` для subscriptions/following
+  и `who_can_see_subscribers` для subscribers/followers. Запрет — `403` с кодом
+  `subscriptions_private` / `subscribers_private`. Владелец всегда видит свои списки;
+  `GET /api/v1/subscriptions` — только мои подписки. Счётчики `subscribers`/`subscriptions`
+  в профиле не скрываются, скрывается именно список.
 - `POST /api/v1/posts` — `{"body": "...", "image_ids": [1,2], "group_id": null, "ai_generated": false}`. Публикации создаются только из мобильного приложения Kittee: запросы из браузера (с заголовками `Origin`/`Referer`) получают `403` с `code: "posts_mobile_only"`.
 - `DELETE /api/v1/posts/{id}` — удалить собственную публикацию. Удалить чужой пост нельзя (`403 forbidden`). Вместе с постом удаляются его комментарии, лайки и картинки; открытые жалобы на пост помечаются `actioned`.
 - `POST|DELETE /api/v1/posts/{id}/like`.
@@ -395,12 +400,16 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
   "who_can_friend_request": "all",
   "who_can_comment": "all",
   "who_can_view_posts": "all",
+  "who_can_see_subscriptions": "all",
+  "who_can_see_subscribers": "all",
   "profile_type": "public",
   "options": {
     "who_can_message_first": ["all", "request", "nobody"],
     "who_can_friend_request": ["all", "friends_of_friends", "nobody"],
     "who_can_comment": ["all", "friends", "nobody"],
     "who_can_view_posts": ["all", "friends", "friends_of_friends"],
+    "who_can_see_subscriptions": ["all", "friends", "friends_of_friends", "nobody"],
+    "who_can_see_subscribers": ["all", "friends", "friends_of_friends", "nobody"],
     "profile_type": ["public", "private"]
   }
 }
@@ -414,6 +423,8 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
   "who_can_friend_request": "friends_of_friends",
   "who_can_comment": "friends",
   "who_can_view_posts": "friends",
+  "who_can_see_subscriptions": "friends",
+  "who_can_see_subscribers": "friends_of_friends",
   "profile_type": "public"
 }
 ```
@@ -434,6 +445,14 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
 | `who_can_view_posts` | `all` | Все |
 | | `friends` | Друзья |
 | | `friends_of_friends` | Друзья друзей |
+| `who_can_see_subscriptions` | `all` | Все |
+| | `friends` | Друзья |
+| | `friends_of_friends` | Друзья друзей |
+| | `nobody` | Никто |
+| `who_can_see_subscribers` | `all` | Все |
+| | `friends` | Друзья |
+| | `friends_of_friends` | Друзья друзей |
+| | `nobody` | Никто |
 | `profile_type` | `public` | Открытый |
 | | `private` | Закрытый |
 
@@ -444,6 +463,11 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
 - `profile_type: "private"` скрывает профиль и посты от всех, кроме друзей:
   `GET /api/v1/users/{id}/profile` вернёт `403 profile_private`, посты не попадут в ленты
   и рекомендации. Друзья и сам владелец видят профиль как обычно.
+- `who_can_see_subscriptions` / `who_can_see_subscribers` ограничивают только списки:
+  `GET /api/v1/users/{id}/subscriptions` (и алиас `/following`) или
+  `GET /api/v1/users/{id}/subscribers` (и алиас `/followers`) соответственно.
+  Друзья/друзья друзей попадают под правила; `nobody` закрывает список от всех,
+  кроме владельца. Счётчики в профиле остаются видимыми.
 
 ---
 

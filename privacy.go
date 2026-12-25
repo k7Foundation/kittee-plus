@@ -12,29 +12,35 @@ import (
 )
 
 type privacySettings struct {
-	WhoCanMessageFirst string `json:"who_can_message_first"`
-	WhoCanFriend       string `json:"who_can_friend_request"`
-	WhoCanComment      string `json:"who_can_comment"`
-	WhoCanViewPosts    string `json:"who_can_view_posts"`
-	ProfileType        string `json:"profile_type"`
+	WhoCanMessageFirst     string `json:"who_can_message_first"`
+	WhoCanFriend           string `json:"who_can_friend_request"`
+	WhoCanComment          string `json:"who_can_comment"`
+	WhoCanViewPosts        string `json:"who_can_view_posts"`
+	WhoCanSeeSubscriptions string `json:"who_can_see_subscriptions"`
+	WhoCanSeeSubscribers   string `json:"who_can_see_subscribers"`
+	ProfileType            string `json:"profile_type"`
 }
 
 func defaultPrivacy() privacySettings {
 	return privacySettings{
-		WhoCanMessageFirst: "request",
-		WhoCanFriend:       "all",
-		WhoCanComment:      "all",
-		WhoCanViewPosts:    "all",
-		ProfileType:        "public",
+		WhoCanMessageFirst:     "request",
+		WhoCanFriend:           "all",
+		WhoCanComment:          "all",
+		WhoCanViewPosts:        "all",
+		WhoCanSeeSubscriptions: "all",
+		WhoCanSeeSubscribers:   "all",
+		ProfileType:            "public",
 	}
 }
 
 var privacyOptions = map[string][]string{
-	"who_can_message_first":  {"all", "request", "nobody"},
-	"who_can_friend_request": {"all", "friends_of_friends", "nobody"},
-	"who_can_comment":        {"all", "friends", "nobody"},
-	"who_can_view_posts":     {"all", "friends", "friends_of_friends"},
-	"profile_type":           {"public", "private"},
+	"who_can_message_first":     {"all", "request", "nobody"},
+	"who_can_friend_request":    {"all", "friends_of_friends", "nobody"},
+	"who_can_comment":           {"all", "friends", "nobody"},
+	"who_can_view_posts":        {"all", "friends", "friends_of_friends"},
+	"who_can_see_subscriptions": {"all", "friends", "friends_of_friends", "nobody"},
+	"who_can_see_subscribers":   {"all", "friends", "friends_of_friends", "nobody"},
+	"profile_type":              {"public", "private"},
 }
 
 func validPrivacyValue(field, value string) bool {
@@ -50,9 +56,10 @@ func (s *server) getPrivacy(ctx context.Context, userID int64) (privacySettings,
 	p := defaultPrivacy()
 	err := s.pool.QueryRow(ctx, `
 		SELECT who_can_message_first, who_can_friend_request, who_can_comment,
-		       who_can_view_posts, profile_type
+		       who_can_view_posts, who_can_see_subscriptions, who_can_see_subscribers, profile_type
 		FROM privacy_settings WHERE user_id = $1`, userID).
-		Scan(&p.WhoCanMessageFirst, &p.WhoCanFriend, &p.WhoCanComment, &p.WhoCanViewPosts, &p.ProfileType)
+		Scan(&p.WhoCanMessageFirst, &p.WhoCanFriend, &p.WhoCanComment, &p.WhoCanViewPosts,
+			&p.WhoCanSeeSubscriptions, &p.WhoCanSeeSubscribers, &p.ProfileType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return defaultPrivacy(), nil
 	}
@@ -69,12 +76,14 @@ func (s *server) handlePrivacy(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"who_can_message_first":  p.WhoCanMessageFirst,
-			"who_can_friend_request": p.WhoCanFriend,
-			"who_can_comment":        p.WhoCanComment,
-			"who_can_view_posts":     p.WhoCanViewPosts,
-			"profile_type":           p.ProfileType,
-			"options":                privacyOptions,
+			"who_can_message_first":     p.WhoCanMessageFirst,
+			"who_can_friend_request":    p.WhoCanFriend,
+			"who_can_comment":           p.WhoCanComment,
+			"who_can_view_posts":        p.WhoCanViewPosts,
+			"who_can_see_subscriptions": p.WhoCanSeeSubscriptions,
+			"who_can_see_subscribers":   p.WhoCanSeeSubscribers,
+			"profile_type":              p.ProfileType,
+			"options":                   privacyOptions,
 		})
 		return
 	}
@@ -83,22 +92,26 @@ func (s *server) handlePrivacy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		WhoCanMessageFirst *string `json:"who_can_message_first"`
-		WhoCanFriend       *string `json:"who_can_friend_request"`
-		WhoCanComment      *string `json:"who_can_comment"`
-		WhoCanViewPosts    *string `json:"who_can_view_posts"`
-		ProfileType        *string `json:"profile_type"`
+		WhoCanMessageFirst     *string `json:"who_can_message_first"`
+		WhoCanFriend           *string `json:"who_can_friend_request"`
+		WhoCanComment          *string `json:"who_can_comment"`
+		WhoCanViewPosts        *string `json:"who_can_view_posts"`
+		WhoCanSeeSubscriptions *string `json:"who_can_see_subscriptions"`
+		WhoCanSeeSubscribers   *string `json:"who_can_see_subscribers"`
+		ProfileType            *string `json:"profile_type"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
 		return
 	}
 	updates := map[string]*string{
-		"who_can_message_first":  req.WhoCanMessageFirst,
-		"who_can_friend_request": req.WhoCanFriend,
-		"who_can_comment":        req.WhoCanComment,
-		"who_can_view_posts":     req.WhoCanViewPosts,
-		"profile_type":           req.ProfileType,
+		"who_can_message_first":     req.WhoCanMessageFirst,
+		"who_can_friend_request":    req.WhoCanFriend,
+		"who_can_comment":           req.WhoCanComment,
+		"who_can_view_posts":        req.WhoCanViewPosts,
+		"who_can_see_subscriptions": req.WhoCanSeeSubscriptions,
+		"who_can_see_subscribers":   req.WhoCanSeeSubscribers,
+		"profile_type":              req.ProfileType,
 	}
 	for field, val := range updates {
 		if val == nil {
@@ -123,32 +136,42 @@ func (s *server) handlePrivacy(w http.ResponseWriter, r *http.Request) {
 	if req.WhoCanViewPosts != nil {
 		p.WhoCanViewPosts = *req.WhoCanViewPosts
 	}
+	if req.WhoCanSeeSubscriptions != nil {
+		p.WhoCanSeeSubscriptions = *req.WhoCanSeeSubscriptions
+	}
+	if req.WhoCanSeeSubscribers != nil {
+		p.WhoCanSeeSubscribers = *req.WhoCanSeeSubscribers
+	}
 	if req.ProfileType != nil {
 		p.ProfileType = *req.ProfileType
 	}
 	if _, err := s.pool.Exec(r.Context(), `
 		INSERT INTO privacy_settings (user_id, who_can_message_first, who_can_friend_request, who_can_comment,
-		                              who_can_view_posts, profile_type, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, now())
+		                              who_can_view_posts, who_can_see_subscriptions, who_can_see_subscribers, profile_type, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
 		ON CONFLICT (user_id) DO UPDATE SET
 			who_can_message_first = EXCLUDED.who_can_message_first,
 			who_can_friend_request = EXCLUDED.who_can_friend_request,
 			who_can_comment = EXCLUDED.who_can_comment,
 			who_can_view_posts = EXCLUDED.who_can_view_posts,
+			who_can_see_subscriptions = EXCLUDED.who_can_see_subscriptions,
+			who_can_see_subscribers = EXCLUDED.who_can_see_subscribers,
 			profile_type = EXCLUDED.profile_type,
 			updated_at = now()`, userID, p.WhoCanMessageFirst, p.WhoCanFriend, p.WhoCanComment,
-		p.WhoCanViewPosts, p.ProfileType); err != nil {
+		p.WhoCanViewPosts, p.WhoCanSeeSubscriptions, p.WhoCanSeeSubscribers, p.ProfileType); err != nil {
 		log.Printf("privacy update: %v", err)
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not update privacy settings")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"who_can_message_first":  p.WhoCanMessageFirst,
-		"who_can_friend_request": p.WhoCanFriend,
-		"who_can_comment":        p.WhoCanComment,
-		"who_can_view_posts":     p.WhoCanViewPosts,
-		"profile_type":           p.ProfileType,
-		"options":                privacyOptions,
+		"who_can_message_first":     p.WhoCanMessageFirst,
+		"who_can_friend_request":    p.WhoCanFriend,
+		"who_can_comment":           p.WhoCanComment,
+		"who_can_view_posts":        p.WhoCanViewPosts,
+		"who_can_see_subscriptions": p.WhoCanSeeSubscriptions,
+		"who_can_see_subscribers":   p.WhoCanSeeSubscribers,
+		"profile_type":              p.ProfileType,
+		"options":                   privacyOptions,
 	})
 }
 
@@ -190,6 +213,35 @@ func (s *server) canViewPosts(ctx context.Context, viewerID, ownerID int64) (boo
 			return true, nil
 		}
 		return s.areFriendsOfFriends(ctx, viewerID, ownerID), nil
+	default:
+		return true, nil
+	}
+}
+
+// canViewSubscriptionList управляет видимостью списка подписок
+// (subscriptions=false) или подписчиков (subscribers=true).
+func (s *server) canViewSubscriptionList(ctx context.Context, viewerID, ownerID int64, subscribers bool) (bool, error) {
+	if viewerID == ownerID {
+		return true, nil
+	}
+	p, err := s.getPrivacy(ctx, ownerID)
+	if err != nil {
+		return false, err
+	}
+	value := p.WhoCanSeeSubscriptions
+	if subscribers {
+		value = p.WhoCanSeeSubscribers
+	}
+	switch value {
+	case "friends":
+		return s.areFriends(ctx, viewerID, ownerID), nil
+	case "friends_of_friends":
+		if s.areFriends(ctx, viewerID, ownerID) {
+			return true, nil
+		}
+		return s.areFriendsOfFriends(ctx, viewerID, ownerID), nil
+	case "nobody":
+		return false, nil
 	default:
 		return true, nil
 	}

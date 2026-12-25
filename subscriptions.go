@@ -57,6 +57,16 @@ func (s *server) handleUserSubscriptions(w http.ResponseWriter, r *http.Request)
 		jsonErr(w, http.StatusNotFound, "not_found", "user not found")
 		return
 	}
+	viewerID := r.Context().Value(userIDKey).(int64)
+	allowed, err := s.canViewSubscriptionList(r.Context(), viewerID, targetID, false)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not check privacy")
+		return
+	}
+	if !allowed {
+		jsonErr(w, http.StatusForbidden, "subscriptions_private", "пользователь ограничил доступ к списку подписок")
+		return
+	}
 	limit, offset := pagination(r)
 	rows, err := s.pool.Query(r.Context(), `
 		SELECT u.id, ltrim(u.username, '@'), COALESCE(u.displayusername, ltrim(u.username, '@')),
@@ -65,9 +75,9 @@ func (s *server) handleUserSubscriptions(w http.ResponseWriter, r *http.Request)
 		       COALESCE(a.is_admin,false), COALESCE(a.is_moder,false), COALESCE(a.verifica,false),
 		       COALESCE(a.maxed_verifica,false), COALESCE(a.kittee_account,false)
 		FROM followers f
-		JOIN users u ON u.id = f.follower_id
+		JOIN users u ON u.id = f.followed_id
 		LEFT JOIN advcusers a ON a.user_id = u.id
-		WHERE f.followed_id = $1
+		WHERE f.follower_id = $1
 		ORDER BY f.created_at DESC, u.id DESC
 		LIMIT $2 OFFSET $3`, targetID, limit, offset)
 	if err != nil {
@@ -100,6 +110,16 @@ func (s *server) handleSubscribers(w http.ResponseWriter, r *http.Request) {
 	targetID, ok := s.resolveUserRef(r, r.PathValue("id"))
 	if !ok {
 		jsonErr(w, http.StatusNotFound, "not_found", "user not found")
+		return
+	}
+	viewerID := r.Context().Value(userIDKey).(int64)
+	allowed, err := s.canViewSubscriptionList(r.Context(), viewerID, targetID, true)
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not check privacy")
+		return
+	}
+	if !allowed {
+		jsonErr(w, http.StatusForbidden, "subscribers_private", "пользователь ограничил доступ к списку подписчиков")
 		return
 	}
 	limit, offset := pagination(r)

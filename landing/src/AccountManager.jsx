@@ -28,6 +28,8 @@ const ERROR_TEXT = {
 
 const PRIVACY_FIELDS = [
   { key: 'who_can_view_posts', label: 'Кто видит мои посты' },
+  { key: 'who_can_see_subscriptions', label: 'Кто видит мои подписки' },
+  { key: 'who_can_see_subscribers', label: 'Кто видит моих подписчиков' },
   { key: 'profile_type', label: 'Тип профиля' },
   { key: 'who_can_message_first', label: 'Кто может написать первым' },
   { key: 'who_can_friend_request', label: 'Кто может добавить в друзья' },
@@ -49,6 +51,8 @@ const DEFAULT_OPTIONS = {
   who_can_friend_request: ['all', 'friends_of_friends', 'nobody'],
   who_can_comment: ['all', 'friends', 'nobody'],
   who_can_view_posts: ['all', 'friends', 'friends_of_friends'],
+  who_can_see_subscriptions: ['all', 'friends', 'friends_of_friends', 'nobody'],
+  who_can_see_subscribers: ['all', 'friends', 'friends_of_friends', 'nobody'],
   profile_type: ['public', 'private'],
 }
 
@@ -168,6 +172,10 @@ export default function AccountManager({ onClose }) {
 
   const [privacy, setPrivacy] = useState(null)
   const [privacyOptions, setPrivacyOptions] = useState(DEFAULT_OPTIONS)
+  const [subscriptions, setSubscriptions] = useState([])
+  const [subscribers, setSubscribers] = useState([])
+  const [subscriptionMode, setSubscriptionMode] = useState('subscriptions')
+  const [subscriptionLoading, setSubscriptionLoading] = useState(false)
   const [posts, setPosts] = useState([])
   const [confirmPostId, setConfirmPostId] = useState(null)
   const [tokens, setTokens] = useState([])
@@ -203,6 +211,10 @@ export default function AccountManager({ onClose }) {
     setProfile(null)
     setPrivacy(null)
     setPosts([])
+    setSubscriptions([])
+    setSubscribers([])
+    setSubscriptionMode('subscriptions')
+    setSubscriptionLoading(false)
     setConfirmPostId(null)
     setTokens([])
     setNewToken('')
@@ -258,10 +270,26 @@ export default function AccountManager({ onClose }) {
       if (activeTab === 'posts') {
         const data = await api(`/users/${me.id}/posts`)
         setPosts(data.posts || [])
+      } else if (activeTab === 'subscriptions') {
+        setSubscriptionLoading(true)
+        try {
+          const [subs, subers] = await Promise.all([
+            api('/subscriptions?limit=50'),
+            api(`/users/${me.id}/subscribers?limit=50`),
+          ])
+          setSubscriptions(subs.subscriptions || [])
+          setSubscribers(subers.subscribers || [])
+        } catch (e) {
+          setError(e.message)
+        } finally {
+          setSubscriptionLoading(false)
+        }
       } else if (activeTab === 'privacy') {
         const data = await api('/privacy')
         setPrivacy({
           who_can_view_posts: data.who_can_view_posts,
+          who_can_see_subscriptions: data.who_can_see_subscriptions,
+          who_can_see_subscribers: data.who_can_see_subscribers,
           profile_type: data.profile_type,
           who_can_message_first: data.who_can_message_first,
           who_can_friend_request: data.who_can_friend_request,
@@ -397,6 +425,8 @@ export default function AccountManager({ onClose }) {
       const data = await api('/privacy', { method: 'PATCH', body: privacy })
       setPrivacy({
         who_can_view_posts: data.who_can_view_posts,
+        who_can_see_subscriptions: data.who_can_see_subscriptions,
+        who_can_see_subscribers: data.who_can_see_subscribers,
         profile_type: data.profile_type,
         who_can_message_first: data.who_can_message_first,
         who_can_friend_request: data.who_can_friend_request,
@@ -624,6 +654,7 @@ export default function AccountManager({ onClose }) {
               {[
                 ['profile', 'Профиль', 'person'],
                 ['posts', 'Публикации', 'article'],
+                ['subscriptions', 'Подписки', 'group'],
                 ['privacy', 'Приватность', 'lock'],
                 ['mcp', 'MCP-токены', 'key'],
               ].map(([key, label, icon]) => (
@@ -741,6 +772,46 @@ export default function AccountManager({ onClose }) {
                               Удалить
                             </M3eButton>
                           )}
+                        </div>
+                      </M3eListItem>
+                    ))}
+                  </M3eList>
+                </div>
+              </div>
+            )}
+
+            {tab === 'subscriptions' && (
+              <div className="acct-tab-body">
+                <div className="acct-section">
+                  <div className="acct-section-head">
+                    <h3>Подписки</h3>
+                    <div className="acct-segmented">
+                      <M3eButton variant={subscriptionMode === 'subscriptions' ? 'filled' : 'tonal'} size="small" shape="round" disabled={busy}
+                        onClick={() => setSubscriptionMode('subscriptions')}>
+                        Мои подписки
+                      </M3eButton>
+                      <M3eButton variant={subscriptionMode === 'subscribers' ? 'filled' : 'tonal'} size="small" shape="round" disabled={busy}
+                        onClick={() => setSubscriptionMode('subscribers')}>
+                        Мои подписчики
+                      </M3eButton>
+                    </div>
+                  </div>
+                  {subscriptionLoading && <p className="muted">Загрузка…</p>}
+                  {!subscriptionLoading && (subscriptionMode === 'subscriptions' ? subscriptions : subscribers).length === 0 && (
+                    <p className="muted">Список пуст.</p>
+                  )}
+                  <M3eList className="acct-list">
+                    {(subscriptionMode === 'subscriptions' ? subscriptions : subscribers).map((u) => (
+                      <M3eListItem key={u.id} className="acct-sub-item">
+                        <div slot="leading" className="acct-sub-avatar">
+                          <Avatar url={u.avatar_url} size={40} />
+                        </div>
+                        <div className="acct-sub-content">
+                          <div className="acct-sub-title">
+                            {displayName(u) || u.login}
+                            {u.mutual ? <span className="muted">· друг</span> : null}
+                          </div>
+                          <div className="muted">@{u.login}</div>
                         </div>
                       </M3eListItem>
                     ))}

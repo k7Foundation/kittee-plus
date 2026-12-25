@@ -303,6 +303,10 @@ CREATE TABLE IF NOT EXISTS privacy_settings (
         CHECK (who_can_comment IN ('all', 'friends', 'nobody')),
     who_can_view_posts     TEXT NOT NULL DEFAULT 'all'
         CHECK (who_can_view_posts IN ('all', 'friends', 'friends_of_friends')),
+    who_can_see_subscriptions TEXT NOT NULL DEFAULT 'all'
+        CHECK (who_can_see_subscriptions IN ('all', 'friends', 'friends_of_friends', 'nobody')),
+    who_can_see_subscribers   TEXT NOT NULL DEFAULT 'all'
+        CHECK (who_can_see_subscribers IN ('all', 'friends', 'friends_of_friends', 'nobody')),
     profile_type           TEXT NOT NULL DEFAULT 'public'
         CHECK (profile_type IN ('public', 'private')),
     updated_at             TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -313,6 +317,8 @@ COMMENT ON COLUMN privacy_settings.who_can_message_first IS 'Кто может �
 COMMENT ON COLUMN privacy_settings.who_can_friend_request IS 'Кто может добавить в друзья первым: all, friends_of_friends, nobody';
 COMMENT ON COLUMN privacy_settings.who_can_comment IS 'Кто может комментировать посты: all, friends, nobody';
 COMMENT ON COLUMN privacy_settings.who_can_view_posts IS 'Кто видит посты: all, friends, friends_of_friends';
+COMMENT ON COLUMN privacy_settings.who_can_see_subscriptions IS 'Кто видит список моих подписок: all, friends, friends_of_friends, nobody';
+COMMENT ON COLUMN privacy_settings.who_can_see_subscribers IS 'Кто видит список моих подписчиков: all, friends, friends_of_friends, nobody';
 COMMENT ON COLUMN privacy_settings.profile_type IS 'Тип профиля: public (открытый), private (закрытый — только друзья)';
 
 COMMIT;

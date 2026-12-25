@@ -172,6 +172,13 @@ m3e-avatar.avatar img { width: 100%; height: 100%; object-fit: cover; display: b
   gap: 2px; font-family: inherit; font-size: 11px;
 }
 .acct-list { background: transparent; }
+.acct-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.acct-section-head h3 { margin: 0; }
+.acct-segmented { display: flex; gap: 8px; flex-wrap: wrap; }
+.acct-sub-item { align-items: center; }
+.acct-sub-avatar { display: flex; align-items: center; justify-content: center; }
+.acct-sub-content { display: grid; gap: 2px; min-width: 0; }
+.acct-sub-title { font-weight: 500; }
 .acct-post-item, .acct-token-item { border-radius: 20px; }
 .acct-post-content { display: grid; gap: 4px; min-width: 0; }
 .acct-post-body { white-space: pre-wrap; line-height: 1.45; overflow-wrap: anywhere; }
