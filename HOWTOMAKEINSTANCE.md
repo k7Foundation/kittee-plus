@@ -7,7 +7,7 @@
 
 - Linux-сервер (пример ниже — Debian/Ubuntu) с root/sudo;
 - домен или поддомен, направленный на IP сервера (A/AAAA или CNAME);
-- PostgreSQL 14+;
+- PostgreSQL 18 (на официальном инстансе Kittee Plus используется PostgreSQL 18; более старые версии не гарантируются);
 - Go — версия не ниже указанной в `go.mod` (сейчас `1.27.4`);
 - `nginx` (или другой reverse proxy) и TLS-сертификат (например, Let's Encrypt);
 - ImageMagick с командой `magick` — для загрузки аватаров, баннеров и картинок постов;
