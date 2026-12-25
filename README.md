@@ -5,6 +5,8 @@ Backend для **Kittee Plus** — мобильного приложения (Ki
 
 Гайд по написанию клиента (iOS/Android) — от входа до создания MCP-токена или бота: [`CLIENT_GUIDE.md`](CLIENT_GUIDE.md).
 
+Гайд по развёртыванию своего инстанса — от PostgreSQL и `variba.plist` до nginx и systemd: [`HOWTOMAKEINSTANCE.md`](HOWTOMAKEINSTANCE.md).
+
 ## Структура
 
 | Файл | Назначение |
