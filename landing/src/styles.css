@@ -304,38 +304,15 @@ m3e-button.account-corner-btn {
 .pub-post-stats { display: flex; align-items: center; gap: 18px; color: var(--md-sys-color-on-surface-variant); font-size: 13px; }
 .pub-post-stats span { display: inline-flex; align-items: center; gap: 5px; }
 .pub-post-stats m3e-icon { font-size: 18px; width: 18px; height: 18px; }
-.pub-no-posts {
-  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 20px;
-  padding: 26px 28px; border-radius: var(--pub-radius);
-  background: linear-gradient(135deg, #161f36 0%, #1c2848 100%);
-  border: 1px solid rgba(180, 192, 255, .10); text-align: left;
-}
-.pub-no-posts-art {
-  width: 88px; height: 88px; border-radius: var(--pub-radius);
-  display: grid; place-items: center;
-  background: rgba(180, 192, 255, .08);
-  border: 1px solid rgba(180, 192, 255, .08);
-}
-.pub-no-posts-copy { display: grid; gap: 6px; min-width: 0; }
-.pub-no-posts-title {
-  display: inline-flex; align-items: center; gap: 6px; justify-self: start;
-  color: #a9b8ff; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
-}
-.pub-no-posts-title m3e-icon { font-size: 16px; width: 16px; height: 16px; }
-.pub-no-posts-text {
-  margin: 0; max-width: 600px; color: var(--md-sys-color-on-surface);
-  font-size: 16px; line-height: 1.55; overflow-wrap: anywhere;
-}
-.pub-no-posts-text strong { color: #dfe2ff; font-weight: 800; }
+.pub-no-posts { display: grid; justify-items: center; gap: 8px; padding: 26px 22px; border-radius: var(--pub-radius); background: #161f36; text-align: center; }
 .pub-lottie { width: 64px; height: 64px; }
 .pub-lottie svg { display: block; width: 100%; height: 100%; }
 .pub-lottie-failed { display: none; }
+.pub-no-posts p { margin: 0; max-width: 560px; color: var(--md-sys-color-on-surface-variant); font-size: 14px; line-height: 1.5; }
 @media (max-width: 600px) {
   .pub-page { padding-top: 20px; }
   .pub-head, .pub-stats, .pub-note { padding-left: 18px; padding-right: 18px; }
   .pub-post-content { padding: 18px; }
-  .pub-no-posts { grid-template-columns: 1fr; justify-items: center; padding: 24px 20px; text-align: center; }
-  .pub-no-posts-title { justify-self: center; }
 }
 
 /* Admin panel (/admin) */

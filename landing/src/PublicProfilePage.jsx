@@ -274,18 +274,8 @@ export default function PublicProfilePage({ initialUsername = '' }) {
             posts.map((post) => <PublicPostCard key={post.id} post={post} />)
           ) : (
             <div className="pub-no-posts">
-              <div className="pub-no-posts-art">
-                <EmptyPostsAnimation />
-              </div>
-              <div className="pub-no-posts-copy">
-                <span className="pub-no-posts-title">
-                  <M3eIcon variant="rounded" name="inbox" />
-                  Публикаций пока нет
-                </span>
-                <p className="pub-no-posts-text">
-                  <strong>опаньки</strong> у пользователя нету публикаций! жалко что мы не можем попросить его написать пост
-                </p>
-              </div>
+              <EmptyPostsAnimation />
+              <p>Опаньки… у пользователя пока нет публикаций! Жаль, что мы не можем попросить его написать пост.</p>
             </div>
           )}
         </section>
