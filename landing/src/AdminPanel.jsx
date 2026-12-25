@@ -5,6 +5,7 @@ import { M3eCallout } from '@m3e/react/callout'
 import { M3eCard } from '@m3e/react/card'
 import { M3eDivider } from '@m3e/react/divider'
 import { M3eIcon } from '@m3e/react/icon'
+import { M3eSwitch } from '@m3e/react/switch'
 
 const API = '/api/v1'
 const TOKEN_KEY = 'kitteeplus_token'
@@ -845,16 +846,14 @@ export default function AdminPanel() {
               />
               <div className="adm-compose-counter">{composeBody.length} / 10000</div>
 
-              <div className="adm-toggle-row">
-                <button
-                  type="button"
-                  className={`adm-toggle ${markdownEnabled ? 'is-on' : ''}`}
-                  aria-pressed={markdownEnabled}
-                  onClick={() => setMarkdownEnabled((v) => !v)}
-                >
-                  <span className="adm-toggle-dot" />
-                  Markdown: {markdownEnabled ? 'вкл' : 'выкл'}
-                </button>
+              <div className="adm-switch-row">
+                <label className="adm-switch-field">
+                  <M3eSwitch
+                    checked={markdownEnabled}
+                    onChange={(e) => setMarkdownEnabled(e.currentTarget.checked)}
+                  />
+                  <span>Markdown</span>
+                </label>
                 <span className="muted">
                   {markdownEnabled ? 'Markdown рендерится в превью и в посте' : 'Текст без Markdown: разметка не применяется'}
                 </span>
