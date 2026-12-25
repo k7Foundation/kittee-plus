@@ -304,8 +304,9 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
 - `PATCH /api/v1/me` — изменить отображаемое имя: `{"display_name": "Имя"}` (1–64 символа).
 - `POST /api/v1/me/email` — добавить или сменить почту: `{"email": "..."}` (отправляет письмо для подтверждения).
 - `POST /api/v1/me/password` — сменить пароль: `{"current_password": "...", "new_password": "..."}` (новый — минимум 8 символов).
-- `GET /api/v1/feed?limit=20&offset=0` — лента.
-- `GET /api/v1/feed/public?limit=20&offset=0` — публичная лента без авторизации.
+- `GET /api/v1/feed?limit=20&offset=0` — лента. Порядок — свежесть и интересы; лайки
+  намеренно не повышают рейтинг, поэтому пост с лайком не должен обгонать более новый.
+- `GET /api/v1/feed/public?limit=20&offset=0` — публичная лента без авторизации, тот же порядок.
 - `GET /api/v1/public/users/{username}` — публичный профиль по username без авторизации
   (`id`, `login`, `display_name`, `avatar_url`, `banner_url`, `badges`, `followers`, `following`,
   `posts` — количество публикаций, `posts_list` — до 50 последних публикаций с `id`, `body`,
@@ -316,6 +317,7 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
   для закрытого профиля — `403 profile_private`. Страница лендинга: `/u/{username}` (если публикаций
   нет, показывается заглушка с Lottie-анимацией).
 - `GET /api/v1/recommendations?limit=20&offset=0` — умная лента; у постов есть `score` и `reasons`.
+  Лайки здесь тоже не дают бонуса; учитываются комментарии, интересы и близость к автору.
 - `GET /api/v1/users/{id}/profile`, `GET /api/v1/users/{id}/posts`.
   В профиле дополнительно есть `subscribers`/`subscriptions` (те же числа, что
   `followers`/`following`), `is_subscribed` (я подписан) и `is_mutual` (подписаны

@@ -159,9 +159,10 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 		post.Author.Badges = badgePaths(admin, moder, verifica, maxed, account)
 		post.Images = []feedImage{}
 
+		// Порядок ленты — свежесть и интересы; лайки намеренно не дают бонуса,
+		// иначе старый пост с лайком мог вставать выше более нового.
 		hours := time.Since(post.CreatedAt).Hours()
 		score := math.Max(0, 48-hours) / 48 * 6
-		score += float64(post.Likes) * 1.5
 		for _, keyword := range keywords(post.Body) {
 			score += interests[keyword]
 		}
