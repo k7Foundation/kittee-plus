@@ -28,6 +28,7 @@ type feedImage struct {
 type feedPost struct {
 	ID          int64       `json:"id"`
 	Body        string      `json:"body"`
+	BodyHTML    string      `json:"body_html"`
 	CreatedAt   time.Time   `json:"created_at"`
 	AIGenerated bool        `json:"ai_generated"`
 	Author      feedAuthor  `json:"author"`
@@ -130,6 +131,7 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 
 		// Лента строго хронологическая: created_at DESC, id DESC.
 		// Лайки, интересы и прошлые просмотры не переставляют посты местами.
+		post.BodyHTML = RenderMarkdown(post.Body)
 		posts = append(posts, post)
 	}
 	if offset > len(posts) {

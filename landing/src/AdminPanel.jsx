@@ -29,6 +29,7 @@ const ERROR_TEXT = {
 const TABS = [
   ['overview', 'Обзор', 'dashboard'],
   ['new', 'Новый пост', 'edit'],
+  ['client', 'Клиенту', 'system_update'],
   ['users', 'Пользователи', 'group'],
   ['posts', 'Публикации', 'article'],
   ['reports', 'Жалобы', 'flag'],
@@ -195,6 +196,9 @@ export default function AdminPanel() {
   const [composePhotos, setComposePhotos] = useState([])
   const [composeBusy, setComposeBusy] = useState(false)
 
+  const [commandForm, setCommandForm] = useState({ command: 'Client/Update', version: '', url: '', title: '', text: '' })
+  const [commandBusy, setCommandBusy] = useState(false)
+
   const [userSearch, setUserSearch] = useState('')
   const [userQuery, setUserQuery] = useState('')
   const [userFilter, setUserFilter] = useState('all')
@@ -341,6 +345,20 @@ export default function AdminPanel() {
       setError(e.message)
     } finally {
       setActionBusy(false)
+    }
+  }
+
+  const sendClientCommand = async () => {
+    clearMessages()
+    setCommandBusy(true)
+    try {
+      const data = await api('/admin/client-commands', { method: 'POST', body: commandForm })
+      setNotice(`Команда отправлена пользователям: ${data.notified ?? 0}`)
+      setCommandForm({ command: 'Client/Update', version: '', url: '', title: '', text: '' })
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setCommandBusy(false)
     }
   }
 
@@ -774,6 +792,61 @@ export default function AdminPanel() {
                 >
                   Очистить
                 </M3eButton>
+              </div>
+            </div>
+          </M3eCard>
+        </div>
+      )}
+
+      {tab === 'client' && (
+        <div className="adm-panel">
+          <M3eCard variant="filled" className="adm-editor-card">
+            <div slot="content" className="adm-editor">
+              <div className="panel-head">
+                <M3eIcon variant="rounded" name="system_update" />
+                <h2>Команда клиенту</h2>
+              </div>
+              <p className="muted adm-hint">
+                Отправьте всем пользователям уведомление с командой <code>@#@Client/Update</code>.
+                Если клиент её поддерживает, он покажет кнопку обновления. Версия и ссылка нужны,
+                чтобы клиент понял, какую версию предлагать и куда вести.
+              </p>
+              <div className="adm-form">
+                <div className="adm-form-grid">
+                  <label className="acct-field"><span>Команда</span>
+                    <select className="acct-input acct-select" value={commandForm.command} disabled={commandBusy}
+                      onChange={(e) => setCommandForm({ ...commandForm, command: e.target.value })}>
+                      <option value="Client/Update">Client/Update — обновление клиента</option>
+                    </select>
+                  </label>
+                  <label className="acct-field"><span>Версия</span>
+                    <input className="acct-input" value={commandForm.version} disabled={commandBusy}
+                      placeholder="1.2.3" maxLength={64}
+                      onChange={(e) => setCommandForm({ ...commandForm, version: e.target.value })} />
+                  </label>
+                </div>
+                <label className="acct-field"><span>Ссылка (https://…)</span>
+                  <input className="acct-input" type="url" value={commandForm.url} disabled={commandBusy}
+                    placeholder="https://..." maxLength={1000}
+                    onChange={(e) => setCommandForm({ ...commandForm, url: e.target.value })} />
+                </label>
+                <label className="acct-field"><span>Заголовок</span>
+                  <input className="acct-input" value={commandForm.title} disabled={commandBusy}
+                    maxLength={200} placeholder="Обновление доступно"
+                    onChange={(e) => setCommandForm({ ...commandForm, title: e.target.value })} />
+                </label>
+                <label className="acct-field"><span>Текст уведомления</span>
+                  <textarea className="adm-compose-text" rows={4} maxLength={5000} value={commandForm.text} disabled={commandBusy}
+                    placeholder={"Доступно обновление… можно вставить @#@Client/Update?version=1.2.3&url=…"}
+                    onChange={(e) => setCommandForm({ ...commandForm, text: e.target.value })} />
+                </label>
+                <div className="acct-actions">
+                  <M3eButton variant="filled" size="small" shape="round" disabled={commandBusy}
+                    onClick={sendClientCommand}>
+                    <M3eIcon slot="leading" variant="rounded" name="send" />
+                    {commandBusy ? 'Отправляем…' : 'Отправить всем'}
+                  </M3eButton>
+                </div>
               </div>
             </div>
           </M3eCard>

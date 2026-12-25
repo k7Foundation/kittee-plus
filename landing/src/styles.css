@@ -447,6 +447,11 @@ m3e-button.account-corner-btn {
 }
 .adm-compose-text:focus { border-color: #b4c0ff; box-shadow: 0 0 0 3px rgba(180, 192, 255, .18); }
 .adm-compose-counter { justify-self: end; margin-top: -6px; font-size: 11px; color: var(--md-sys-color-on-surface-variant); }
+.adm-form { display: grid; gap: 12px; }
+.adm-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 760px) {
+  .adm-form-grid { grid-template-columns: 1fr; }
+}
 .adm-compose-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; max-width: 560px; }
 .adm-compose-photo { position: relative; aspect-ratio: 1; border-radius: 20px; overflow: hidden; background: var(--md-sys-color-surface-container); }
 .adm-compose-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }

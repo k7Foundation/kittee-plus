@@ -733,7 +733,8 @@ func (s *server) handleCreatePost(w http.ResponseWriter, r *http.Request) {
 			WHERE id = $2 AND uploader_id = $3 AND post_id IS NULL`, postID, imageID, userID)
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"id": postID, "user_id": userID, "body": body, "created_at": createdAt,
+		"id": postID, "user_id": userID, "body": body, "body_html": RenderMarkdown(body),
+		"created_at":   createdAt,
 		"ai_generated": req.AIGenerated,
 	})
 }

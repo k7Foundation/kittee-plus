@@ -345,6 +345,7 @@ func main() {
 	mux.HandleFunc("POST /api/admin/posts", s.requireAdmin(s.handleAdminCreatePost))
 	mux.HandleFunc("DELETE /api/admin/posts/{id}", s.requireAdmin(s.handleAdminPostDelete))
 	mux.HandleFunc("POST /api/admin/posts/{id}/hide", s.requireAdmin(s.handleAdminPostHide))
+	mux.HandleFunc("POST /api/admin/client-commands", s.requireAdmin(s.handleAdminClientCommand))
 	mux.HandleFunc("POST /api/admin/posts/{id}/unhide", s.requireAdmin(s.handleAdminPostUnhide))
 	mux.HandleFunc("POST /api/admin/users/{id}/request-email", s.requireAdmin(s.handleAdminRequestEmail))
 	mux.HandleFunc("DELETE /api/admin/users/{id}", s.requireAdmin(s.handleAdminDeleteUser))

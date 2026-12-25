@@ -392,6 +392,7 @@ type adminPost struct {
 	AuthorName   *string    `json:"author_name"`
 	AvatarURL    string     `json:"author_avatar_url"`
 	Body         string     `json:"body"`
+	BodyHTML     string     `json:"body_html"`
 	CreatedAt    time.Time  `json:"created_at"`
 	AIGenerated  bool       `json:"ai_generated"`
 	Likes        int64      `json:"likes"`
@@ -471,7 +472,8 @@ func (s *server) handleAdminCreatePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"id": postID, "user_id": adminID, "body": body, "created_at": createdAt,
+		"id": postID, "user_id": adminID, "body": body, "body_html": RenderMarkdown(body),
+		"created_at":   createdAt,
 		"ai_generated": req.AIGenerated, "image_ids": req.ImageIDs,
 	})
 }
@@ -529,6 +531,7 @@ func (s *server) handleAdminPosts(w http.ResponseWriter, r *http.Request) {
 			log.Printf("admin posts scan: %v", err)
 			continue
 		}
+		p.BodyHTML = RenderMarkdown(p.Body)
 		items = append(items, p)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

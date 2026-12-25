@@ -136,6 +136,7 @@ func (s *server) handleProfile(w http.ResponseWriter, r *http.Request) {
 type publicProfilePost struct {
 	ID          int64       `json:"id"`
 	Body        string      `json:"body"`
+	BodyHTML    string      `json:"body_html"`
 	CreatedAt   time.Time   `json:"created_at"`
 	AIGenerated bool        `json:"ai_generated"`
 	Likes       int64       `json:"likes"`
@@ -255,6 +256,7 @@ func (s *server) handlePublicProfile(w http.ResponseWriter, r *http.Request) {
 		var post publicProfilePost
 		if rows.Scan(&post.ID, &post.Body, &post.CreatedAt, &post.AIGenerated, &post.Likes, &post.Comments) == nil {
 			post.Images = []feedImage{}
+			post.BodyHTML = RenderMarkdown(post.Body)
 			p.PostsList = append(p.PostsList, post)
 			postIDs = append(postIDs, post.ID)
 		}
@@ -321,7 +323,8 @@ func (s *server) handleUserPosts(w http.ResponseWriter, r *http.Request) {
 		var created time.Time
 		if rows.Scan(&id, &body, &created, &likes, &comments) == nil {
 			items = append(items, map[string]any{
-				"id": id, "body": body, "created_at": created, "likes": likes, "comments": comments,
+				"id": id, "body": body, "body_html": RenderMarkdown(body),
+				"created_at": created, "likes": likes, "comments": comments,
 			})
 		}
 	}

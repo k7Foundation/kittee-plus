@@ -356,6 +356,34 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
 - `GET|POST /api/v1/groups`, `POST /api/v1/groups/{id}/join`.
 - `GET|POST /api/v1/friends` — `{"user_id": 42}` отправить заявку, `{"user_id": 42, "accept": true}` принять.
 
+### Markdown в постах
+
+`POST /api/v1/posts` принимает `body` в Markdown (CommonMark + GFM: заголовки,
+жирный/курсив, код, списки, цитаты, ссылки, изображения, таблицы, зачёркивание).
+Ответ и все ленты/профили включают `body_html` — безопасный HTML после рендера.
+Raw HTML из текста не исполняется: goldmark его экранирует, результат дополнительно
+прогоняется через bluemonday (удаляются script/style, обработчики событий и опасные
+URL-схемы). `body` остаётся исходным Markdown; `body_html` — аддитивное поле,
+старые клиенты его игнорируют. Комментарии пока остаются plain text.
+
+`body_html` приходит в:
+
+- ответе `POST /api/v1/posts` и `POST /api/v1/admin/posts`;
+- `GET /api/v1/feed`, `/api/v1/feed/public`, `/api/v1/recommendations`;
+- `GET /api/v1/users/{id}/posts` и публичном профиле (`posts_list`);
+- админском списке публикаций.
+
+Клиент может рендерить `body` сам или использовать готовый `body_html`; не
+рендерьте оба одновременно. Если используете `body_html`, вставляйте его как HTML
+(сервер уже почистил его), а не как текст. Пример:
+
+```text
+body: "**Жирный** и `code`"
+body_html: "<p><strong>Жирный</strong> и <code>code</code></p>"
+```
+
+---
+
 ### Чаты
 
 - `GET /api/v1/chats` — список чатов; `last_message` уже расшифрован сервером.
@@ -468,6 +496,66 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
   `GET /api/v1/users/{id}/subscribers` (и алиас `/followers`) соответственно.
   Друзья/друзья друзей попадают под правила; `nobody` закрывает список от всех,
   кроме владельца. Счётчики в профиле остаются видимыми.
+
+### Команды клиенту и кнопка обновления
+
+Администратор может отправить всем пользователям (кроме ботов, забаненных и
+неактивных) системное уведомление-команду. В лендинге это вкладка «Клиенту»
+в `/admin`; API: `POST /api/v1/admin/client-commands` (только администратор).
+
+```json
+{
+  "command": "Client/Update",
+  "version": "1.2.3",
+  "url": "https://example.com/update",
+  "title": "Обновление доступно",
+  "text": "Доступна новая версия клиента"
+}
+```
+
+Ответ `201`:
+
+```json
+{
+  "status": "ok",
+  "id": 123,
+  "notified": 1234,
+  "command": "Client/Update",
+  "version": "1.2.3",
+  "url": "https://example.com/update",
+  "shortcode": "@#@Client/Update?version=1.2.3&url=https%3A%2F%2Fexample.com%2Fupdate"
+}
+```
+
+Сервер создаёт уведомления с `type: "client_command"`, `template: "client_update"`,
+`params` (`command`, `version`, `url`, `title`, `shortcode`) и `message` = текст.
+Если в `text` уже есть шорткод, сервер парсит из него `version`/`url`; если нет —
+дописывает `@#@Client/Update` (с параметрами) в конце. Поддерживается только
+команда `Client/Update`; неизвестная команда — `400 invalid_client_command`,
+URL должен быть `http`/`https`, иначе `400 invalid_url`.
+
+Шорткод можно писать вручную:
+
+```text
+#@Client/Update
+#@Client/Update?version=1.2.3&url=https%3A%2F%2Fexample.com%2Fupdate
+```
+
+Что должен делать клиент:
+
+- обрабатывать WS-событие или уведомление из `GET /api/v1/notifications` с
+  `type == "client_command"` и `params.command == "Client/Update"` (либо парсить
+  шорткод из `message`);
+- показывать кнопку/диалог обновления с `title`/`text`, версией и `url`;
+- не обновлять приложение автоматически и не исполнять произвольный код;
+- дедуплицировать уведомления по `id` и корректно работать при отсутствии/неполных
+  `params`;
+- если клиент поддерживает только шорткод, разбирать `@#@Client/Update` и query
+  параметры `version`/`url`.
+
+Мобильный клиент должен реализовать эту обработку сам: сервер и админка только
+доставляют команду и форматируют шорткод. Уведомления приходят по WebSocket
+(онлайн) и сохраняются в истории; при подключении сервер досылает непрочитанные.
 
 ---
 
@@ -702,7 +790,10 @@ MCP-токен привязан к аккаунту пользователя и 
 - `like_post` — лайк поста;
 - `like_photos` — лайк фотографий поста;
 - `comment_post` — комментарий (`{preview}`);
-- `follow_user` — подписка.
+- `follow_user` — подписка;
+- `client_command` — системная команда клиенту (например, обновление);
+  здесь `params.command`, `params.version`, `params.url`, `params.shortcode` —
+  структурные данные, а не шаблон для подстановки.
 
 REST-дубль: `GET /api/v1/notifications?limit=30&offset=0` (возвращает `notifications` и `unread`),
 `POST /api/v1/notifications/{id}/read`, `POST /api/v1/notifications/read-all`.
@@ -724,6 +815,8 @@ REST-дубль: `GET /api/v1/notifications?limit=30&offset=0` (возвраща
 - [ ] Лента/рекомендации: лента строго по дате; рекомендации учитывают автора с большим числом просмотров (`author_watch`).
 - [ ] Подписки: `POST/DELETE /api/v1/users/{id}/subscribe`, списки subscribers/subscriptions, mutual -> друзья, обработка `200`/`400`/`401`/`404`.
 - [ ] Настройки конфиденциальности читаются и сохраняются через `/api/v1/privacy`.
+- [ ] Markdown в постах: `body` + `body_html`, raw HTML не исполняется, ленты/профили отдают `body_html`.
+- [ ] Админ отправляет `Client/Update`; клиент показывает кнопку обновления по WS/REST уведомлению и парсит шорткод.
 - [ ] Создание MCP-токена (`POST /api/v1/mcp/tokens`) и его отзыв.
 - [ ] Создание бота (`POST /api/v1/mcp/bots`) и проверка работы с его токеном.
 - [ ] Профиль: `kv` / `original_kv_user` / `account_migrated` в `/me` и `/users/{id}/profile` (только в профиле, не в ленте; KV — статус аккаунта, не бейдж).
