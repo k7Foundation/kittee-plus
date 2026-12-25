@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { M3eAvatar } from '@m3e/react/avatar'
-import { M3eBadge } from '@m3e/react/badge'
 import { M3eButton } from '@m3e/react/button'
 import { M3eCallout } from '@m3e/react/callout'
 import { M3eCard } from '@m3e/react/card'
@@ -579,11 +578,15 @@ export default function AccountManager({ onClose }) {
                   ))}
                 </div>
                 <span className="muted">@{me.login} · {me.email || 'без почты'}</span>
-                {profile.kv && <span className="acct-kv">Официальный инстанс · KV</span>}
-                <div className="acct-badges">
-                  {me.email_verified && <M3eBadge size="medium">Почта подтверждена</M3eBadge>}
-                  {(profile.badges || []).filter((b) => !/\/(Verified|MaxVerified)\.png$/i.test(b)).map((b) => <img key={b} src={b} alt="" />)}
-                </div>
+                {(() => {
+                  const otherBadges = (profile.badges || []).filter((b) => !/\/(Verified|MaxVerified)\.png$/i.test(b))
+                  if (otherBadges.length === 0) return null
+                  return (
+                    <div className="acct-badges">
+                      {otherBadges.map((b) => <img key={b} src={b} alt="" />)}
+                    </div>
+                  )
+                })()}
               </div>
             </div>
 
