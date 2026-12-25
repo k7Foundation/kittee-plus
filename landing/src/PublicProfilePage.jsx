@@ -262,7 +262,12 @@ export default function PublicProfilePage({ initialUsername = '' }) {
             </div>
 
             {formatDate(profile.created_at) && (
-              <p className="muted pub-note">На Kittee Plus с {formatDate(profile.created_at)}.</p>
+              <p className="muted pub-note">
+                На Kittee Plus с {formatDate(profile.created_at)}
+                {profile.migrated_from_kv && (
+                  <> · <span className="pub-migrated">Аккаунт был мигрирован из Kittee Videos</span></>
+                )}.
+              </p>
             )}
           </div>
         </M3eCard>

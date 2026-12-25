@@ -289,6 +289,7 @@ m3e-button.account-corner-btn {
 .pub-stats b { font-size: 24px; line-height: 1.1; }
 .pub-stats span { font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
 .pub-note { margin: 0; padding: 0 24px; font-size: 13px; }
+.pub-migrated { color: #a9b8ff; font-weight: 600; }
 .pub-posts { display: grid; gap: 16px; }
 .pub-post { border-radius: var(--pub-radius); --m3e-card-container-color: #161f36; }
 .pub-post [slot="content"] { padding: 0; }

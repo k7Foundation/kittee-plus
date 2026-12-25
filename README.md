@@ -178,6 +178,9 @@ API: `GET /api/v1/privacy` возвращает текущие значения 
 - `GET /config` → `official_instance` и `kv_supported` (`true|false`);
 - при `kv = true` поля `kv`, `original_kv_user`, `account_migrated` выставляются
   **только в профилях**: `GET /api/v1/me` и `GET /api/v1/users/{id}/profile`;
+- публичный профиль `GET /api/v1/public/users/{username}` отдаёт `migrated_from_kv = true`,
+  если `kv = true` и `created_at` раньше 1 августа 2026; в публичном профиле рядом с датой
+  регистрации показывается «Аккаунт был мигрирован из Kittee Videos»;
 - в ленте, рекомендациях и ответе логина этих полей нет — в ленте метку
   «пользователь Kittee Videos» показывать не нужно.
 
