@@ -765,6 +765,7 @@ func (s *server) handleCreatePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clientCommand, handled := clientUpdateForPost(body)
+	clientCommands := clientCommandsForPost(body)
 	markdownEnabled := true
 	if req.Markdown != nil {
 		markdownEnabled = *req.Markdown
@@ -794,6 +795,9 @@ func (s *server) handleCreatePost(w http.ResponseWriter, r *http.Request) {
 	}
 	if handled {
 		response["client_command"] = clientCommand
+	}
+	if len(clientCommands) > 0 {
+		response["client_commands"] = clientCommands
 	}
 	writeJSON(w, http.StatusCreated, response)
 }

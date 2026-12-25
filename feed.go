@@ -26,22 +26,23 @@ type feedImage struct {
 }
 
 type feedPost struct {
-	ID              int64             `json:"id"`
-	Body            string            `json:"body"`
-	BodyHTML        string            `json:"body_html"`
-	ClientCommand   map[string]string `json:"client_command,omitempty"`
-	MarkdownEnabled bool              `json:"markdown_enabled"`
-	CreatedAt       time.Time         `json:"created_at"`
-	AIGenerated     bool              `json:"ai_generated"`
-	Author          feedAuthor        `json:"author"`
-	Likes           int64             `json:"likes"`
-	Comments        int64             `json:"comments"`
-	Liked           bool              `json:"liked"`
-	GroupID         *int64            `json:"group_id"`
-	GroupName       *string           `json:"group_name"`
-	Images          []feedImage       `json:"images"`
-	Score           float64           `json:"score,omitempty"`
-	Reasons         []string          `json:"reasons,omitempty"`
+	ID              int64               `json:"id"`
+	Body            string              `json:"body"`
+	BodyHTML        string              `json:"body_html"`
+	ClientCommand   map[string]string   `json:"client_command,omitempty"`
+	ClientCommands  []ClientCommandInfo `json:"client_commands,omitempty"`
+	MarkdownEnabled bool                `json:"markdown_enabled"`
+	CreatedAt       time.Time           `json:"created_at"`
+	AIGenerated     bool                `json:"ai_generated"`
+	Author          feedAuthor          `json:"author"`
+	Likes           int64               `json:"likes"`
+	Comments        int64               `json:"comments"`
+	Liked           bool                `json:"liked"`
+	GroupID         *int64              `json:"group_id"`
+	GroupName       *string             `json:"group_name"`
+	Images          []feedImage         `json:"images"`
+	Score           float64             `json:"score,omitempty"`
+	Reasons         []string            `json:"reasons,omitempty"`
 }
 
 func badgePaths(admin, moder, verifica, maxed, account bool) []string {
@@ -133,6 +134,7 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 
 		// Лента строго хронологическая: created_at DESC, id DESC.
 		// Лайки, интересы и прошлые просмотры не переставляют посты местами.
+		post.ClientCommands = clientCommandsForPost(post.Body)
 		post.ClientCommand, _ = clientUpdateForPost(post.Body)
 		post.BodyHTML = renderPostBody(post.Body, post.MarkdownEnabled)
 		posts = append(posts, post)

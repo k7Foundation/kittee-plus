@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -17,6 +18,26 @@ const clientUpdateShortcode = "@#@Client/Update"
 var allowedClientCommands = map[string]bool{
 	"Client/Update": true,
 }
+
+// Команды, которые рендерер умеет превращать в кнопку. Админ-рассылка
+// использует allowedClientCommands; это намеренно разные списки.
+var renderableClientCommands = map[string]bool{
+	"Client/Update": true,
+}
+
+// ClientCommandInfo описывает найденный в посте @#@-шорткод: поддерживается
+// ли он текущим рендерингом и какие параметры он несёт.
+type ClientCommandInfo struct {
+	Command   string `json:"command"`
+	Supported bool   `json:"supported"`
+	Version   string `json:"version,omitempty"`
+	URL       string `json:"url,omitempty"`
+	Shortcode string `json:"shortcode"`
+}
+
+// clientCommandTokenRe находит @#@command[?query]. Команда — буквы, цифры,
+// _ / -, поэтому хвостовые знаки препинания не попадают в команду.
+var clientCommandTokenRe = regexp.MustCompile(`@#@([A-Za-z0-9_/-]+)(\?[^\s<]*)?`)
 
 type adminClientCommandRequest struct {
 	Command string `json:"command"`
@@ -36,8 +57,8 @@ type adminClientCommand struct {
 }
 
 func buildClientShortcode(command, version, link string) string {
-	if command != "Client/Update" {
-		return clientUpdateShortcode
+	if command == "" {
+		command = "Client/Update"
 	}
 	values := url.Values{}
 	if version != "" {
@@ -46,53 +67,108 @@ func buildClientShortcode(command, version, link string) string {
 	if link != "" {
 		values.Set("url", link)
 	}
+	base := "@#@"
 	if len(values) == 0 {
-		return clientUpdateShortcode
+		return base + command
 	}
-	return clientUpdateShortcode + "?" + values.Encode()
+	return base + command + "?" + values.Encode()
 }
 
-// parseClientShortcodeToken разбирает уже вырезанный шорткод. Команда
-// распознаётся без учёта регистра: @#@client/update и @#@Client/Update —
-// одно и то же.
-func parseClientShortcodeToken(token string) (command, version, link string, ok bool) {
+// parseClientCommandToken разбирает любой @#@command[?query]. Команда
+// нормализуется к Client/Update без учёта регистра; параметры version/url
+// читаются для любой команды, но поддерживаемыми считаются только из
+// allowedClientCommands.
+func parseClientCommandToken(token string) (command, version, link string, ok bool) {
 	token = strings.TrimSpace(token)
-	marker := strings.ToLower(clientUpdateShortcode)
-	if !strings.HasPrefix(strings.ToLower(token), marker) {
+	if !strings.HasPrefix(token, "@#@") {
 		return "", "", "", false
 	}
-	rest := token[len(clientUpdateShortcode):]
+	rest := token[3:]
 	if cut := strings.IndexAny(rest, " \t\r\n"); cut >= 0 {
 		rest = rest[:cut]
 	}
-	command = "Client/Update"
-	if rest == "" || rest == "?" {
-		return command, "", "", true
-	}
-	if !strings.HasPrefix(rest, "?") {
+	if rest == "" {
 		return "", "", "", false
 	}
-	values, err := url.ParseQuery(rest[1:])
-	if err != nil {
+	q := strings.Index(rest, "?")
+	var commandPart, query string
+	if q >= 0 {
+		commandPart, query = rest[:q], rest[q+1:]
+	} else {
+		commandPart, query = rest, ""
+	}
+	commandPart = strings.TrimSpace(commandPart)
+	if commandPart == "" {
 		return "", "", "", false
 	}
-	return command, values.Get("version"), values.Get("url"), true
+	command = commandPart
+	if strings.EqualFold(command, "Client/Update") {
+		command = "Client/Update"
+	}
+	if query != "" {
+		values, err := url.ParseQuery(query)
+		if err != nil {
+			return "", "", "", false
+		}
+		version = values.Get("version")
+		link = values.Get("url")
+	}
+	return command, version, link, true
 }
 
-// parseClientShortcode понимает @#@Client/Update и @#@Client/Update?version=..&url=..
-// Поиск регистронезависимый.
+func isSupportedClientCommand(command string) bool {
+	for supported := range renderableClientCommands {
+		if strings.EqualFold(command, supported) {
+			return true
+		}
+	}
+	return false
+}
+
+// parseClientShortcode ищет поддерживаемый @#@Client/Update (регистр не важен).
 func parseClientShortcode(text string) (command, version, link string, ok bool) {
-	marker := strings.ToLower(clientUpdateShortcode)
-	idx := strings.Index(strings.ToLower(text), marker)
-	if idx < 0 {
+	for _, token := range clientCommandTokenRe.FindAllString(text, -1) {
+		command, version, link, ok = parseClientCommandToken(token)
+		if ok && isSupportedClientCommand(command) {
+			return command, version, link, true
+		}
+	}
+	return "", "", "", false
+}
+
+// parseClientShortcodeToken — обёртка для админ-команды: только поддерживаемые.
+func parseClientShortcodeToken(token string) (command, version, link string, ok bool) {
+	command, version, link, ok = parseClientCommandToken(token)
+	if !ok || !isSupportedClientCommand(command) {
 		return "", "", "", false
 	}
-	end := idx + len(clientUpdateShortcode)
-	rest := text[end:]
-	if cut := strings.IndexAny(rest, " \t\r\n"); cut >= 0 {
-		end += cut
+	return command, version, link, true
+}
+
+// clientCommandsForPost возвращает все @#@-команды в посте, включая
+// неподдерживаемые рендерингом.
+func clientCommandsForPost(body string) []ClientCommandInfo {
+	matches := clientCommandTokenRe.FindAllString(body, -1)
+	if len(matches) == 0 {
+		return nil
 	}
-	return parseClientShortcodeToken(text[idx:end])
+	out := make([]ClientCommandInfo, 0, len(matches))
+	seen := make(map[string]bool, len(matches))
+	for _, token := range matches {
+		if seen[token] {
+			continue
+		}
+		seen[token] = true
+		command, version, link, ok := parseClientCommandToken(token)
+		if !ok {
+			continue
+		}
+		out = append(out, ClientCommandInfo{
+			Command: command, Supported: isSupportedClientCommand(command),
+			Version: version, URL: link, Shortcode: token,
+		})
+	}
+	return out
 }
 
 func normalizeAdminClientCommand(req adminClientCommandRequest) (adminClientCommand, string) {
@@ -164,27 +240,22 @@ func normalizeAdminClientCommand(req adminClientCommandRequest) (adminClientComm
 	}, ""
 }
 
-// parseClientUpdateFromText ищет валидный @#@Client/Update в произвольном тексте.
-func parseClientUpdateFromText(text string) (version, link string, ok bool) {
-	_, version, link, ok = parseClientShortcode(text)
-	return version, link, ok
-}
-
-// clientUpdateForPost возвращает параметры команды, если в посте есть валидный
-// шорткод @#@Client/Update (регистр не важен). Пост не меняется: шорткод
-// рендерится как кнопка в body_html, а параметры отдаются в client_command.
+// clientUpdateForPost возвращает первую поддерживаемую команду из поста.
+// Неподдерживаемые шорткоды остаются для clientCommandsForPost/рендера.
 func clientUpdateForPost(body string) (map[string]string, bool) {
-	version, link, ok := parseClientUpdateFromText(body)
-	if !ok {
-		return nil, false
+	for _, info := range clientCommandsForPost(body) {
+		if !info.Supported {
+			continue
+		}
+		return map[string]string{
+			"command":   info.Command,
+			"version":   info.Version,
+			"url":       info.URL,
+			"title":     "",
+			"shortcode": buildClientShortcode(info.Command, info.Version, info.URL),
+		}, true
 	}
-	return map[string]string{
-		"command":   "Client/Update",
-		"version":   version,
-		"url":       link,
-		"title":     "",
-		"shortcode": buildClientShortcode("Client/Update", version, link),
-	}, true
+	return nil, false
 }
 
 func (s *server) broadcastClientCommand(ctx context.Context, actorID int64, params map[string]string, message string) (int64, int64, error) {

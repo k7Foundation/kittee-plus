@@ -140,6 +140,7 @@ func (s *server) handleRecommendations(w http.ResponseWriter, r *http.Request) {
 		}
 		p.Author.Badges = badgePaths(admin, moder, verifica, maxed, account)
 		p.Images = []feedImage{}
+		p.ClientCommands = clientCommandsForPost(p.Body)
 		p.ClientCommand, _ = clientUpdateForPost(p.Body)
 		p.BodyHTML = renderPostBody(p.Body, p.MarkdownEnabled)
 		reasons := []string{}

@@ -134,16 +134,17 @@ func (s *server) handleProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 type publicProfilePost struct {
-	ID              int64             `json:"id"`
-	Body            string            `json:"body"`
-	BodyHTML        string            `json:"body_html"`
-	ClientCommand   map[string]string `json:"client_command,omitempty"`
-	MarkdownEnabled bool              `json:"markdown_enabled"`
-	CreatedAt       time.Time         `json:"created_at"`
-	AIGenerated     bool              `json:"ai_generated"`
-	Likes           int64             `json:"likes"`
-	Comments        int64             `json:"comments"`
-	Images          []feedImage       `json:"images"`
+	ID              int64               `json:"id"`
+	Body            string              `json:"body"`
+	BodyHTML        string              `json:"body_html"`
+	ClientCommand   map[string]string   `json:"client_command,omitempty"`
+	ClientCommands  []ClientCommandInfo `json:"client_commands,omitempty"`
+	MarkdownEnabled bool                `json:"markdown_enabled"`
+	CreatedAt       time.Time           `json:"created_at"`
+	AIGenerated     bool                `json:"ai_generated"`
+	Likes           int64               `json:"likes"`
+	Comments        int64               `json:"comments"`
+	Images          []feedImage         `json:"images"`
 }
 
 type publicProfileResponse struct {
@@ -258,6 +259,7 @@ func (s *server) handlePublicProfile(w http.ResponseWriter, r *http.Request) {
 		var post publicProfilePost
 		if rows.Scan(&post.ID, &post.Body, &post.CreatedAt, &post.AIGenerated, &post.MarkdownEnabled, &post.Likes, &post.Comments) == nil {
 			post.Images = []feedImage{}
+			post.ClientCommands = clientCommandsForPost(post.Body)
 			post.ClientCommand, _ = clientUpdateForPost(post.Body)
 			post.BodyHTML = renderPostBody(post.Body, post.MarkdownEnabled)
 			p.PostsList = append(p.PostsList, post)
@@ -330,6 +332,9 @@ func (s *server) handleUserPosts(w http.ResponseWriter, r *http.Request) {
 				"id": id, "body": body, "body_html": renderPostBody(body, markdownEnabled),
 				"created_at": created, "likes": likes, "comments": comments,
 				"markdown_enabled": markdownEnabled,
+			}
+			if cmds := clientCommandsForPost(body); len(cmds) > 0 {
+				item["client_commands"] = cmds
 			}
 			if cmd, ok := clientUpdateForPost(body); ok {
 				item["client_command"] = cmd

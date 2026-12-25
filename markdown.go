@@ -26,39 +26,46 @@ func init() {
 	postHTMLPolicy.AllowAttrs("type", "checked", "disabled").OnElements("input")
 }
 
-var clientShortcodeRe = regexp.MustCompile(`(?i)@#@client/update(\?[^\s<]*)?`)
-
 var codeBlockRes = []*regexp.Regexp{
 	regexp.MustCompile(`(?is)<pre\b[^>]*>.*?</pre>`),
 	regexp.MustCompile(`(?is)<code\b[^>]*>.*?</code>`),
 }
 
-// clientUpdateButton превращает шорткод в кнопку. Полный шорткод сохраняется
-// в data-shortcode, чтобы клиент мог сам распарсить параметры.
-func clientUpdateButton(token string) string {
-	_, version, link, ok := parseClientShortcodeToken(token)
+// renderCommandButton превращает @#@-шорткод в кнопку. Поддерживаемые
+// команды — синие, неизвестные — серые с пометкой "Не поддерживаемая":
+// их обработает только кастомный клиент или официальный, если он умеет.
+func renderCommandButton(token string) string {
+	command, version, link, ok := parseClientCommandToken(token)
 	if !ok {
 		return ""
 	}
-	attrs := ` class="client-update-button" data-client-update-command="Client/Update"` +
-		` data-shortcode="` + html.EscapeString(token) + `"`
-	if version != "" {
-		attrs += ` data-version="` + html.EscapeString(version) + `"`
+	shortcodeAttr := ` data-shortcode="` + html.EscapeString(token) + `"`
+
+	if isSupportedClientCommand(command) {
+		attrs := ` class="client-update-button" data-client-update-command="` + html.EscapeString(command) + `"` + shortcodeAttr
+		if version != "" {
+			attrs += ` data-version="` + html.EscapeString(version) + `"`
+		}
+		if link != "" {
+			attrs += ` data-url="` + html.EscapeString(link) + `"`
+		}
+		label := "Проверить обновления"
+		if link != "" {
+			label = "Обновить клиент"
+		}
+		return `<button type="button"` + attrs + `>` + label + `</button>`
 	}
-	if link != "" {
-		attrs += ` data-url="` + html.EscapeString(link) + `"`
-	}
-	label := "Проверить обновления"
-	if link != "" {
-		label = "Обновить клиент"
-	}
-	return `<button type="button"` + attrs + `>` + label + `</button>`
+
+	title := "Команда " + command + " не поддерживается этим клиентом. Её обработает только кастомный клиент или официальный, если он поддерживает."
+	attrs := ` class="client-update-button client-update-button--unsupported" data-command="` + html.EscapeString(command) + `"` + shortcodeAttr
+	attrs += ` data-unsupported="true" data-handled-by="custom-or-official"`
+	return `<button type="button" disabled aria-disabled="true" title="` + html.EscapeString(title) + `"` + attrs + `>Не поддерживаемая</button>`
 }
 
 func replaceClientShortcodes(segment string) string {
-	return clientShortcodeRe.ReplaceAllStringFunc(segment, func(match string) string {
+	return clientCommandTokenRe.ReplaceAllStringFunc(segment, func(match string) string {
 		token := html.UnescapeString(match)
-		button := clientUpdateButton(token)
+		button := renderCommandButton(token)
 		if button == "" {
 			return match
 		}

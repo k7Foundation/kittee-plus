@@ -481,6 +481,13 @@ m3e-button.account-corner-btn {
   font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
 }
 .client-update-button:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; }
+.client-update-button--unsupported {
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  cursor: default;
+}
+.client-update-button--unsupported:disabled { opacity: 1; }
 .adm-form { display: grid; gap: 12px; }
 .adm-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .adm-support-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }

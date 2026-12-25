@@ -386,23 +386,24 @@ func (s *server) handleAdminUserUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 type adminPost struct {
-	ID              int64             `json:"id"`
-	UserID          int64             `json:"user_id"`
-	AuthorLogin     string            `json:"author_login"`
-	AuthorName      *string           `json:"author_name"`
-	AvatarURL       string            `json:"author_avatar_url"`
-	Body            string            `json:"body"`
-	BodyHTML        string            `json:"body_html"`
-	ClientCommand   map[string]string `json:"client_command,omitempty"`
-	MarkdownEnabled bool              `json:"markdown_enabled"`
-	CreatedAt       time.Time         `json:"created_at"`
-	AIGenerated     bool              `json:"ai_generated"`
-	Likes           int64             `json:"likes"`
-	Comments        int64             `json:"comments"`
-	Images          int64             `json:"images"`
-	Hidden          bool              `json:"hidden"`
-	HiddenReason    *string           `json:"hidden_reason"`
-	HiddenAt        *time.Time        `json:"hidden_at"`
+	ID              int64               `json:"id"`
+	UserID          int64               `json:"user_id"`
+	AuthorLogin     string              `json:"author_login"`
+	AuthorName      *string             `json:"author_name"`
+	AvatarURL       string              `json:"author_avatar_url"`
+	Body            string              `json:"body"`
+	BodyHTML        string              `json:"body_html"`
+	ClientCommand   map[string]string   `json:"client_command,omitempty"`
+	ClientCommands  []ClientCommandInfo `json:"client_commands,omitempty"`
+	MarkdownEnabled bool                `json:"markdown_enabled"`
+	CreatedAt       time.Time           `json:"created_at"`
+	AIGenerated     bool                `json:"ai_generated"`
+	Likes           int64               `json:"likes"`
+	Comments        int64               `json:"comments"`
+	Images          int64               `json:"images"`
+	Hidden          bool                `json:"hidden"`
+	HiddenReason    *string             `json:"hidden_reason"`
+	HiddenAt        *time.Time          `json:"hidden_at"`
 }
 
 // handleAdminCreatePost публикует пост от имени администратора из веб-панели.
@@ -437,6 +438,7 @@ func (s *server) handleAdminCreatePost(w http.ResponseWriter, r *http.Request) {
 		seen[id] = true
 	}
 	clientCommand, handled := clientUpdateForPost(body)
+	clientCommands := clientCommandsForPost(body)
 	markdownEnabled := true
 	if req.Markdown != nil {
 		markdownEnabled = *req.Markdown
@@ -488,6 +490,9 @@ func (s *server) handleAdminCreatePost(w http.ResponseWriter, r *http.Request) {
 	if handled {
 		response["client_command"] = clientCommand
 	}
+	if len(clientCommands) > 0 {
+		response["client_commands"] = clientCommands
+	}
 	writeJSON(w, http.StatusCreated, response)
 }
 
@@ -508,6 +513,7 @@ func (s *server) handleAdminPostPreview(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	clientCommand, handled := clientUpdateForPost(body)
+	clientCommands := clientCommandsForPost(body)
 	markdownEnabled := true
 	if req.Markdown != nil {
 		markdownEnabled = *req.Markdown
@@ -516,6 +522,7 @@ func (s *server) handleAdminPostPreview(w http.ResponseWriter, r *http.Request) 
 		"html":             renderPostBody(body, markdownEnabled),
 		"body":             body,
 		"client_command":   clientCommand,
+		"client_commands":  clientCommands,
 		"client_handled":   handled,
 		"markdown_enabled": markdownEnabled,
 	})
@@ -574,8 +581,9 @@ func (s *server) handleAdminPosts(w http.ResponseWriter, r *http.Request) {
 			log.Printf("admin posts scan: %v", err)
 			continue
 		}
-		p.BodyHTML = renderPostBody(p.Body, p.MarkdownEnabled)
+		p.ClientCommands = clientCommandsForPost(p.Body)
 		p.ClientCommand, _ = clientUpdateForPost(p.Body)
+		p.BodyHTML = renderPostBody(p.Body, p.MarkdownEnabled)
 		items = append(items, p)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
