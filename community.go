@@ -520,6 +520,36 @@ func (s *server) handleChats(w http.ResponseWriter, r *http.Request) {
 			}
 			isBot := s.isBotUser(r.Context(), userID)
 			friends := s.areFriends(r.Context(), userID, req.UserID)
+
+			// Если диалог уже существует (в том числе pending), приватность
+			// не блокирует: получатель может открыть чат и принять запрос.
+			var id int64
+			err := s.pool.QueryRow(r.Context(), `
+				SELECT c.id FROM conversations c
+				JOIN conversation_members m1 ON m1.conversation_id=c.id AND m1.user_id=$1
+				JOIN conversation_members m2 ON m2.conversation_id=c.id AND m2.user_id=$2
+				WHERE c.type='direct' LIMIT 1`, userID, req.UserID).Scan(&id)
+			if err == nil {
+				var status string
+				var creator int64
+				if err := s.pool.QueryRow(r.Context(), `SELECT status, created_by FROM conversations WHERE id=$1`, id).Scan(&status, &creator); err != nil {
+					jsonErr(w, http.StatusInternalServerError, "internal", "could not open chat")
+					return
+				}
+				if status == "pending" && userID != creator {
+					if _, err := s.pool.Exec(r.Context(), `UPDATE conversations SET status='active' WHERE id=$1 AND status='pending'`, id); err != nil {
+						jsonErr(w, http.StatusInternalServerError, "internal", "could not accept chat")
+						return
+					}
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"id": id, "status": "ok"})
+				return
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				jsonErr(w, http.StatusInternalServerError, "internal", "could not open chat")
+				return
+			}
+
 			// Боты могут свободно открывать личные чаты без дружбы и без ограничений приватности.
 			if !friends && !isBot {
 				privacy, err := s.getPrivacy(r.Context(), req.UserID)
@@ -536,20 +566,13 @@ func (s *server) handleChats(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			var id int64
-			err := s.pool.QueryRow(r.Context(), `
-				SELECT c.id FROM conversations c
-				JOIN conversation_members m1 ON m1.conversation_id=c.id AND m1.user_id=$1
-				JOIN conversation_members m2 ON m2.conversation_id=c.id AND m2.user_id=$2
-				WHERE c.type='direct' LIMIT 1`, userID, req.UserID).Scan(&id)
-			if errors.Is(err, pgx.ErrNoRows) {
-				err = s.pool.QueryRow(r.Context(), `
-					INSERT INTO conversations (type, created_by) VALUES ('direct',$1) RETURNING id`, userID).Scan(&id)
-				if err == nil {
-					_, _ = s.pool.Exec(r.Context(), `INSERT INTO conversation_members (conversation_id,user_id) VALUES ($1,$2),($1,$3)`, id, userID, req.UserID)
-				}
+
+			if err := s.pool.QueryRow(r.Context(), `
+				INSERT INTO conversations (type, created_by) VALUES ('direct',$1) RETURNING id`, userID).Scan(&id); err != nil {
+				jsonErr(w, http.StatusInternalServerError, "internal", "could not open chat")
+				return
 			}
-			if err != nil {
+			if _, err := s.pool.Exec(r.Context(), `INSERT INTO conversation_members (conversation_id,user_id) VALUES ($1,$2),($1,$3)`, id, userID, req.UserID); err != nil {
 				jsonErr(w, http.StatusInternalServerError, "internal", "could not open chat")
 				return
 			}
@@ -602,8 +625,18 @@ func (s *server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusForbidden, "forbidden", "not a member")
 		return
 	}
-
 	if r.Method == http.MethodPost {
+		var status string
+		var creator int64
+		if err := s.pool.QueryRow(r.Context(), `SELECT status, created_by FROM conversations WHERE id=$1`, chatID).Scan(&status, &creator); err != nil {
+			jsonErr(w, http.StatusInternalServerError, "internal", "could not load chat")
+			return
+		}
+		if status == "pending" {
+			jsonErr(w, http.StatusForbidden, "chat_request_pending", "чат ещё не принят")
+			return
+		}
+
 		var req struct {
 			Body string `json:"body"`
 		}

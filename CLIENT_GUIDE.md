@@ -312,6 +312,9 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
   Если пользователь не друг и его приватность `request`, вернётся
   `403 chat_request_required`; если `nobody` — `403 messages_disabled`.
 - `POST /api/v1/chats` с `{"type": "request", "user_id": 42}` — отправить запрос на чат.
+- Открытие чата получателем (`POST /api/v1/chats` с `user_id`) принимает запрос: статус
+  `pending` меняется на `active`, и обоим можно писать. До принятия отправитель получает
+  `403 chat_request_pending`.
 - `POST /api/v1/chats` с `{"type": "group", "name": "...", "member_ids": [1,2]}` — групповой чат.
 - `GET /api/v1/chats/{id}/messages`, `POST /api/v1/chats/{id}/messages` с `{"body": "..."}`.
 
