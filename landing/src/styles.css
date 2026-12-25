@@ -203,3 +203,10 @@ m3e-button.account-corner-btn {
   .account-drawer .acct-card { border-radius: 0; min-height: 100%; }
   .page { padding-top: 68px; }
 }
+
+.acct-email-prompt {
+  display: grid; gap: 10px; padding: 18px; border-radius: 24px;
+  background: var(--md-sys-color-surface-container);
+}
+.acct-email-prompt h3 { margin: 0; font-size: 17px; }
+.acct-verify-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }

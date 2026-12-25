@@ -97,9 +97,14 @@ curl http://127.0.0.1:8494/config
 - `GET /api/v1/legal/privacy`, `GET /api/v1/legal/terms` — документ в JSON (`content` — Markdown);
   с `?format=markdown` возвращается чистый Markdown (`text/markdown`).
 
+В ответах `POST /api/v1/login` (в `user`) и `GET /api/v1/me` есть `email_missing` —
+`true`, если на аккаунте нет почты. Клиент должен автоматически попросить указать почту
+и отправить её через `POST /api/v1/me/email`. Аккаунты без почты могут войти, даже если
+включено подтверждение почты.
+
 С авторизацией (`Authorization: Bearer <token>`):
 
-- `GET /api/v1/me`, `PATCH /api/v1/me` (`{"display_name": "..."}`), `POST /api/v1/me/password` (`{"current_password": "...", "new_password": "..."}`);
+- `GET /api/v1/me`, `PATCH /api/v1/me` (`{"display_name": "..."}`), `POST /api/v1/me/email` (`{"email": "..."}` — добавить/сменить почту и отправить письмо для подтверждения), `POST /api/v1/me/password` (`{"current_password": "...", "new_password": "..."}`);
 - `POST /api/v1/posts`;
 - `GET /api/v1/feed`, `POST|DELETE /api/v1/posts/{id}/like`;
 - `POST /api/v1/upload`, `POST /api/v1/avatar`, `POST /api/v1/banner`;

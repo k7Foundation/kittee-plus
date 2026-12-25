@@ -282,6 +282,7 @@ func main() {
 	mux.HandleFunc("/api/doineedtoreverifyemail", s.handleDoINeedToVerifyEmail)
 	mux.HandleFunc("/api/me", s.withAuth(s.handleMe))
 	mux.HandleFunc("PATCH /api/me", s.withAuth(s.handleMeUpdate))
+	mux.HandleFunc("POST /api/me/email", s.withAuth(s.handleMeEmail))
 	mux.HandleFunc("POST /api/me/password", s.withAuth(s.handleChangePassword))
 	mux.HandleFunc("/api/posts", s.withAuth(s.handleCreatePost))
 	mux.HandleFunc("GET /api/feed", s.withAuth(s.handleFeed))

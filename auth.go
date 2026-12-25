@@ -257,7 +257,9 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusForbidden, "account_banned", reason)
 		return
 	}
-	if s.cfg.RequireEmailVerification && !emailVerified {
+	// Аккаунты без почты (например, перенесённые из Kittee) пускаем в аккаунт:
+	// клиент увидит email_missing=true и автоматически попросит указать почту.
+	if s.cfg.RequireEmailVerification && !emailVerified && strings.TrimSpace(email) != "" {
 		jsonErr(w, http.StatusForbidden, "email_not_verified", "verify your email before using Kittee Plus")
 		return
 	}
@@ -282,6 +284,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		"user": map[string]any{
 			"id":             userID,
 			"email":          email,
+			"email_missing":  strings.TrimSpace(email) == "",
 			"login":          login,
 			"email_verified": emailVerified,
 			"avatar_url":     avatarURL,
@@ -460,18 +463,18 @@ func (s *server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		var userID int64
-		var emailVerified, isBot bool
+		var isBot bool
 		var banned bool
 		var bannedReason *string
 		err := s.pool.QueryRow(r.Context(), `
-			SELECT u.id, u.email_verified, COALESCE(a.is_banned, false), a.banned_reason, COALESCE(u.is_bot, false)
+			SELECT u.id, COALESCE(a.is_banned, false), a.banned_reason, COALESCE(u.is_bot, false)
 			FROM users u
 			LEFT JOIN advcusers a ON a.user_id = u.id
 			WHERE u.id = COALESCE(
 				(SELECT s.user_id FROM sessions s WHERE s.token_hash = $1 AND s.expires_at > now() LIMIT 1),
 				(SELECT t.user_id FROM mcp_tokens t WHERE t.token_hash = $1 AND t.revoked_at IS NULL LIMIT 1)
 			)`, hashToken(token)).
-			Scan(&userID, &emailVerified, &banned, &bannedReason, &isBot)
+			Scan(&userID, &banned, &bannedReason, &isBot)
 		if errors.Is(err, pgx.ErrNoRows) {
 			jsonErr(w, http.StatusUnauthorized, "invalid_session", "session is invalid or expired")
 			return
@@ -487,10 +490,6 @@ func (s *server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 				reason = *bannedReason
 			}
 			jsonErr(w, http.StatusForbidden, "account_banned", reason)
-			return
-		}
-		if s.cfg.RequireEmailVerification && !emailVerified && !isBot {
-			jsonErr(w, http.StatusForbidden, "email_not_verified", "verify your email before using Kittee Plus")
 			return
 		}
 		// Отмечаем использование MCP/бот-токена (для обычных сессий — 0 строк).
@@ -544,6 +543,7 @@ func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id":               userID,
 		"email":            email,
+		"email_missing":    strings.TrimSpace(email) == "",
 		"login":            login,
 		"display_name":     displayName,
 		"email_verified":   emailVerified,
@@ -589,6 +589,55 @@ func (s *server) handleMeUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "display_name": name})
+}
+
+// handleMeEmail добавляет или меняет почту текущего аккаунта и отправляет письмо
+// для подтверждения. Нужен аккаунтам без почты (например, перенесённым из Kittee).
+func (s *server) handleMeEmail(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(userIDKey).(int64)
+	var req struct {
+		Email string `json:"email"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if addr, err := mail.ParseAddress(email); err != nil || addr.Address != email {
+		jsonErr(w, http.StatusBadRequest, "invalid_email", "invalid email address")
+		return
+	}
+	token, err := randomToken()
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not generate token")
+		return
+	}
+	tag, err := s.pool.Exec(r.Context(), `
+		UPDATE users
+		SET email = $2, email_verified = false, verification_token = $3,
+		    verification_sent_at = now(), updated_at = now()
+		WHERE id = $1`, userID, email, token)
+	if err != nil {
+		if isUniqueViolation(err) {
+			jsonErr(w, http.StatusConflict, "conflict", "email already in use")
+			return
+		}
+		log.Printf("me email update: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not update email")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		jsonErr(w, http.StatusNotFound, "not_found", "user not found")
+		return
+	}
+	sent := false
+	if smtpConfigured(s.cfg.SMTP) {
+		sendVerificationMailAsync(s.cfg.SMTP, s.cfg.VerifyURL, email, token)
+		sent = true
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status": "ok", "email": email, "email_verified": false, "verification_sent": sent,
+	})
 }
 
 func (s *server) handleChangePassword(w http.ResponseWriter, r *http.Request) {

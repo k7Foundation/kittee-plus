@@ -177,6 +177,7 @@ export default function AccountManager({ onClose }) {
   const [newToken, setNewToken] = useState('')
   const [displayNameInput, setDisplayNameInput] = useState('')
   const [passwordForm, setPasswordForm] = useState({ current: '', next: '', confirm: '' })
+  const [addedEmail, setAddedEmail] = useState('')
   const avatarInput = useRef(null)
   const bannerInput = useRef(null)
   const postInput = useRef(null)
@@ -211,6 +212,7 @@ export default function AccountManager({ onClose }) {
     setPostFiles([])
     setPostPreviews([])
     setPasswordForm({ current: '', next: '', confirm: '' })
+    setAddedEmail('')
     setError('')
     if (message) setNotice(message)
   }, [])
@@ -332,12 +334,28 @@ export default function AccountManager({ onClose }) {
     })
   }
 
-  const resendVerification = () => {
-    const email = resendEmail.trim().toLowerCase()
+  const resendVerificationFor = (emailValue) => {
+    const email = emailValue.trim().toLowerCase()
     if (!email) return setError('Укажите почту')
     run(async () => {
       await api('/resend-verification', { method: 'POST', auth: false, body: { email } })
     }, 'Если аккаунт с такой почтой существует и не подтверждён, письмо отправлено ещё раз')
+  }
+
+  const resendVerification = () => resendVerificationFor(resendEmail)
+
+  const saveEmail = () => {
+    clearMessages()
+    const email = addedEmail.trim().toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return setError('Введите корректную почту')
+    run(async () => {
+      const data = await api('/me/email', { method: 'POST', body: { email } })
+      setAddedEmail('')
+      await loadAccount()
+      setNotice(data.verification_sent
+        ? 'Почта добавлена — подтвердите её по ссылке из письма'
+        : 'Почта добавлена')
+    })
   }
 
   const uploadImage = (kind, event, apply) => {
@@ -560,7 +578,27 @@ export default function AccountManager({ onClose }) {
           </div>
         )}
 
-        {me && profile && (
+        {me && !me.email && (
+          <div className="acct-email-prompt">
+            <div className="panel-head">
+              <M3eIcon variant="rounded" name="mark_email_unread" />
+              <h3>Укажите почту</h3>
+            </div>
+            <p className="muted acct-sub">
+              На аккаунте не указана почта. Добавьте её — на неё придёт письмо для подтверждения,
+              а также она понадобится для входа и восстановления доступа.
+            </p>
+            <div className="acct-inline-form">
+              <Field id="acct-add-email" label="Почта" type="email" autoComplete="email"
+                value={addedEmail} onChange={setAddedEmail} />
+              <M3eButton variant="filled" size="small" shape="round" disabled={busy || !addedEmail.trim()} onClick={saveEmail}>
+                Сохранить почту
+              </M3eButton>
+            </div>
+          </div>
+        )}
+
+        {me && me.email && profile && (
           <div className="acct-panel">
             <div className="acct-identity">
               <Avatar url={profile.avatar_url || me.avatar_url} size={56} />
@@ -574,6 +612,19 @@ export default function AccountManager({ onClose }) {
                 </div>
               </div>
             </div>
+
+            {me.email && !me.email_verified && (
+              <M3eCallout variant="warning" className="acct-callout">
+                <span slot="label">Почта не подтверждена</span>
+                <div className="acct-verify-row">
+                  <span>Подтвердите {me.email} по ссылке из письма.</span>
+                  <M3eButton variant="tonal" size="small" shape="round" disabled={busy}
+                    onClick={() => resendVerificationFor(me.email)}>
+                    Отправить ещё раз
+                  </M3eButton>
+                </div>
+              </M3eCallout>
+            )}
 
             <div className="acct-tabs">
               {[

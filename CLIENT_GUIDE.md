@@ -144,6 +144,7 @@ HTTP-коды: `400` — неверный запрос, `401` — нет/про�
   "user": {
     "id": 42,
     "email": "user@example.com",
+    "email_missing": false,
     "login": "username",
     "email_verified": true,
     "avatar_url": null
@@ -154,6 +155,19 @@ HTTP-коды: `400` — неверный запрос, `401` — нет/про�
 Если в инстансе включено подтверждение почты и email ещё не подтверждён,
 сервер вернёт `403` с `code: "email_not_verified"` и **не выдаст сессию**.
 В этом случае клиент показывает экран верификации.
+
+Если на аккаунте вообще нет почты (например, перенесён из Kittee), вход разрешён,
+а в ответе будет `"email_missing": true` (и пустой `email`; то же поле есть в `GET /api/v1/me`).
+Клиент **обязан автоматически попросить указать почту** и отправить её:
+
+```
+POST /api/v1/me/email
+{"email": "user@example.com"}
+```
+
+Ответ: `{"status": "ok", "email": "...", "email_verified": false, "verification_sent": true}`.
+На почту придёт письмо для подтверждения; текущая сессия продолжает работать, а новый
+вход до подтверждения вернёт `403 email_not_verified`.
 
 ### 2.3. Подтверждение почты
 
@@ -270,6 +284,7 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
 
 - `GET /api/v1/me` — свой профиль (`id`, `login`, `display_name`, `email`, `email_verified`, `is_bot`, `bot_kind`, `badges`, `banner`).
 - `PATCH /api/v1/me` — изменить отображаемое имя: `{"display_name": "Имя"}` (1–64 символа).
+- `POST /api/v1/me/email` — добавить или сменить почту: `{"email": "..."}` (отправляет письмо для подтверждения).
 - `POST /api/v1/me/password` — сменить пароль: `{"current_password": "...", "new_password": "..."}` (новый — минимум 8 символов).
 - `GET /api/v1/feed?limit=20&offset=0` — лента.
 - `GET /api/v1/feed/public?limit=20&offset=0` — публичная лента без авторизации.
