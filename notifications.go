@@ -352,3 +352,56 @@ func (s *server) handleNotificationRead(w http.ResponseWriter, r *http.Request) 
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
+
+// handleNotificationsClear удаляет уведомления текущего пользователя.
+// По умолчанию — все; ?read=true — только прочитанные (непрочитанные остаются).
+func (s *server) handleNotificationsClear(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(userIDKey).(int64)
+	onlyRead := r.URL.Query().Get("read") == "true" || r.URL.Query().Get("scope") == "read"
+	query := `DELETE FROM notifications WHERE user_id = $1`
+	args := []any{userID}
+	if onlyRead {
+		query += ` AND read_at IS NOT NULL`
+	}
+	res, err := s.pool.Exec(r.Context(), query, args...)
+	if err != nil {
+		log.Printf("notifications clear: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not clear notifications")
+		return
+	}
+	deleted := res.RowsAffected()
+	if s.hub != nil {
+		payload, _ := json.Marshal(map[string]any{
+			"type": "notifications_cleared", "deleted": deleted, "read_only": onlyRead,
+		})
+		s.hub.sendToUser(userID, payload)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status": "ok", "deleted": deleted, "read_only": onlyRead,
+	})
+}
+
+// handleNotificationDelete удаляет одно собственное уведомление.
+func (s *server) handleNotificationDelete(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(userIDKey).(int64)
+	id, ok := pathID(r, "id")
+	if !ok {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid notification id")
+		return
+	}
+	res, err := s.pool.Exec(r.Context(), `DELETE FROM notifications WHERE id = $1 AND user_id = $2`, id, userID)
+	if err != nil {
+		log.Printf("notification delete: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not delete notification")
+		return
+	}
+	if res.RowsAffected() == 0 {
+		jsonErr(w, http.StatusNotFound, "not_found", "notification not found")
+		return
+	}
+	if s.hub != nil {
+		payload, _ := json.Marshal(map[string]any{"type": "notification_deleted", "id": id})
+		s.hub.sendToUser(userID, payload)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "deleted": 1})
+}

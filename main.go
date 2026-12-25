@@ -363,6 +363,8 @@ func main() {
 	mux.HandleFunc("GET /api/notifications", s.withAuth(s.handleNotifications))
 	mux.HandleFunc("POST /api/notifications/read-all", s.withAuth(s.handleNotificationRead))
 	mux.HandleFunc("POST /api/notifications/{id}/read", s.withAuth(s.handleNotificationRead))
+	mux.HandleFunc("DELETE /api/notifications", s.withAuth(s.handleNotificationsClear))
+	mux.HandleFunc("DELETE /api/notifications/{id}", s.withAuth(s.handleNotificationDelete))
 	mux.HandleFunc("/api/ws", s.handleWebSocket)
 
 	port := cfg.Port

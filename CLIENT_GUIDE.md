@@ -876,6 +876,20 @@ MCP-токен привязан к аккаунту пользователя и 
 REST-дубль: `GET /api/v1/notifications?limit=30&offset=0` (возвращает `notifications` и `unread`),
 `POST /api/v1/notifications/{id}/read`, `POST /api/v1/notifications/read-all`.
 
+Очистка уведомлений (только свои):
+
+- `DELETE /api/v1/notifications` — удалить все свои уведомления.
+- `DELETE /api/v1/notifications?read=true` — удалить только прочитанные,
+  непрочитанные оставить.
+- `DELETE /api/v1/notifications/{id}` — удалить одно уведомление.
+
+Успех: `200 {"status":"ok","deleted":N,"read_only":false}`. После удаления
+сервер отправляет по WebSocket событие `notifications_cleared` (для массовой
+очистки) или `notification_deleted` с `id` (для одного), чтобы онлайн-клиент
+очистил локальный список и `unread`; если клиент офлайн, при следующем
+`GET` списка удалённых уже нет. `read-all` по-прежнему только помечает
+уведомления прочитанными, не удаляет их.
+
 ---
 
 ## 8. Проверка после интеграции
@@ -903,4 +917,5 @@ REST-дубль: `GET /api/v1/notifications?limit=30&offset=0` (возвраща
 - [ ] Username вместо ID работает в профиле/постах/подписках/друзьях/чатах; числовые ID по-прежнему работают.
 - [ ] Бейджи отображаются у авторов постов/комментариев/сообщений и в списке друзей; KV не показан как бейдж.
 - [ ] WebSocket: соединение к `/api/v1/ws` (или `/api/ws`) устанавливается, переживает больше 5 секунд, доставляет уведомления с `actor_badges`; токен можно передать query или `Authorization: Bearer`.
+- [ ] Клиент умеет очищать уведомления (`DELETE /api/v1/notifications`, `?read=true`, `DELETE /api/v1/notifications/{id}`) и обрабатывает `notifications_cleared`/`notification_deleted` по WS.
 - [ ] Клиент обрабатывает `403 account_muted`, уведомления `post_hidden`/`request_email`.
