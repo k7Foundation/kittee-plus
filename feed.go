@@ -3,9 +3,7 @@ package main
 import (
 	"errors"
 	"log"
-	"math"
 	"net/http"
-	"sort"
 	"strconv"
 	"time"
 
@@ -41,8 +39,6 @@ type feedPost struct {
 	Images      []feedImage `json:"images"`
 	Score       float64     `json:"score,omitempty"`
 	Reasons     []string    `json:"reasons,omitempty"`
-
-	score float64
 }
 
 func badgePaths(admin, moder, verifica, maxed, account bool) []string {
@@ -76,35 +72,8 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 		offset = 0
 	}
 
-	interests := make(map[string]float64)
-	viewed := make(map[int64]bool)
 	var rows pgx.Rows
 	var err error
-
-	if userID != 0 {
-		rows, err = s.pool.Query(r.Context(), `SELECT keyword, weight FROM user_interests WHERE user_id = $1`, userID)
-		if err == nil {
-			for rows.Next() {
-				var keyword string
-				var weight float64
-				if rows.Scan(&keyword, &weight) == nil {
-					interests[keyword] = weight
-				}
-			}
-			rows.Close()
-		}
-
-		rows, err = s.pool.Query(r.Context(), `SELECT post_id FROM post_views WHERE user_id = $1`, userID)
-		if err == nil {
-			for rows.Next() {
-				var id int64
-				if rows.Scan(&id) == nil {
-					viewed[id] = true
-				}
-			}
-			rows.Close()
-		}
-	}
 
 	rows, err = s.pool.Query(r.Context(), `
 		SELECT p.id, p.body, p.created_at, p.ai_generated,
@@ -121,7 +90,7 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 		LEFT JOIN advcusers a ON a.user_id = u.id
 		LEFT JOIN conversations g ON g.id = p.group_id
 		WHERE u.is_active AND COALESCE(a.is_banned, false) = false AND p.hidden = false
-		ORDER BY p.created_at DESC
+		ORDER BY p.created_at DESC, p.id DESC
 		LIMIT 200`, userID)
 	if err != nil {
 		log.Printf("feed query: %v", err)
@@ -159,29 +128,10 @@ func (s *server) handleFeed(w http.ResponseWriter, r *http.Request) {
 		post.Author.Badges = badgePaths(admin, moder, verifica, maxed, account)
 		post.Images = []feedImage{}
 
-		// Порядок ленты — свежесть и интересы; лайки намеренно не дают бонуса,
-		// иначе старый пост с лайком мог вставать выше более нового.
-		hours := time.Since(post.CreatedAt).Hours()
-		score := math.Max(0, 48-hours) / 48 * 6
-		for _, keyword := range keywords(post.Body) {
-			score += interests[keyword]
-		}
-		if maxed {
-			score += 1
-		}
-		if admin {
-			score += 0.5
-		}
-		if viewed[post.ID] {
-			score -= 4
-		}
-		post.score = score
+		// Лента строго хронологическая: created_at DESC, id DESC.
+		// Лайки, интересы и прошлые просмотры не переставляют посты местами.
 		posts = append(posts, post)
 	}
-
-	sort.SliceStable(posts, func(i, j int) bool {
-		return posts[i].score > posts[j].score
-	})
 	if offset > len(posts) {
 		offset = len(posts)
 	}

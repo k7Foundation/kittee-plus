@@ -62,6 +62,21 @@ func (s *server) handleRecommendations(w http.ResponseWriter, r *http.Request) {
 		}
 		rows.Close()
 	}
+	authorViews := make(map[int64]int64)
+	if rows, err := s.pool.Query(r.Context(), `
+		SELECT p.user_id, COUNT(*)
+		FROM post_views v
+		JOIN posts p ON p.id = v.post_id
+		WHERE v.user_id = $1
+		GROUP BY p.user_id`, userID); err == nil {
+		for rows.Next() {
+			var authorID, count int64
+			if rows.Scan(&authorID, &count) == nil {
+				authorViews[authorID] = count
+			}
+		}
+		rows.Close()
+	}
 
 	rows, err := s.pool.Query(r.Context(), `
 		SELECT p.id, p.body, p.created_at,
@@ -159,6 +174,11 @@ func (s *server) handleRecommendations(w http.ResponseWriter, r *http.Request) {
 			}
 			score += affinity
 			reasons = append(reasons, "author_affinity")
+		}
+		// Автора, которого пользователь чаще смотрел, поднимаем в рекомендациях.
+		if views := authorViews[p.Author.ID]; views > 0 {
+			score += math.Min(float64(views), 10) * 1.5
+			reasons = append(reasons, "author_watch")
 		}
 		if imageCount > 0 {
 			score += 0.35
