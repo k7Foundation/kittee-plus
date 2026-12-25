@@ -84,7 +84,7 @@ export default function App() {
           <div slot="content" className="hero-content">
             <div className="brand-row">
               <img className="logo" src="/assets/TextLogo.png" alt="Kittee Plus" />
-              <M3eBadge size="small" className="version-badge">API V1 · OPEN SOURCE</M3eBadge>
+              <M3eBadge size="medium" className="version-badge">API V1 · OPEN SOURCE</M3eBadge>
             </div>
             <p className="lead">
               Социальная платформа для телефона: лента и умные рекомендации, чаты с серверным
@@ -144,7 +144,13 @@ export default function App() {
               <M3eList className="m3e-list">
                 {(stats?.admins || []).map(a => (
                   <M3eListItem key={a.id} className="m3e-row">
-                    <M3eAvatar slot="leading" className="avatar"><img src="/assets/noavatar.png" alt="" /></M3eAvatar>
+                    <M3eAvatar slot="leading" className="avatar">
+                      <img
+                        src={a.avatar_url || '/assets/noavatar.png'}
+                        alt=""
+                        onError={(e) => { if (!e.currentTarget.src.includes('/assets/noavatar.png')) e.currentTarget.src = '/assets/noavatar.png' }}
+                      />
+                    </M3eAvatar>
                     <div>{displayName(a)}</div>
                     <div slot="supporting-text">Администратор</div>
                   </M3eListItem>

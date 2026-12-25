@@ -291,7 +291,7 @@ class KitteeApi(private val baseUrl: String, var token: String? = null) {
 - `GET /api/v1/recommendations?limit=20&offset=0` — умная лента; у постов есть `score` и `reasons`.
 - `GET /api/v1/users/{id}/profile`, `GET /api/v1/users/{id}/posts`.
 - `POST|DELETE /api/v1/users/{id}/follow`.
-- `POST /api/v1/posts` — `{"body": "...", "image_ids": [1,2], "group_id": null, "ai_generated": false}`.
+- `POST /api/v1/posts` — `{"body": "...", "image_ids": [1,2], "group_id": null, "ai_generated": false}`. Публикации создаются только из мобильного приложения Kittee: запросы из браузера (с заголовками `Origin`/`Referer`) получают `403` с `code: "posts_mobile_only"`.
 - `POST|DELETE /api/v1/posts/{id}/like`.
 - `GET|POST /api/v1/posts/{id}/comments`, `DELETE /api/v1/comments/{id}`.
 - `POST /api/v1/upload`, `POST /api/v1/avatar`, `POST /api/v1/banner` — загрузка изображений (`multipart/form-data`, поле `file`).

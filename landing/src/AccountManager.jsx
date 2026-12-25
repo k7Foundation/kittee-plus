@@ -24,6 +24,7 @@ const ERROR_TEXT = {
   invalid_login: 'Юзернейм: 3–32 символа (буквы, цифры, _)',
   invalid_current_password: 'Неверный текущий пароль',
   invalid_display_name: 'Имя: от 1 до 64 символов',
+  posts_mobile_only: 'Публикации можно создавать только в мобильном приложении Kittee',
 }
 
 const PRIVACY_FIELDS = [
@@ -169,9 +170,6 @@ export default function AccountManager({ onClose }) {
   const [privacy, setPrivacy] = useState(null)
   const [privacyOptions, setPrivacyOptions] = useState(DEFAULT_OPTIONS)
   const [posts, setPosts] = useState([])
-  const [postBody, setPostBody] = useState('')
-  const [postFiles, setPostFiles] = useState([])
-  const [postPreviews, setPostPreviews] = useState([])
   const [tokens, setTokens] = useState([])
   const [tokenName, setTokenName] = useState('')
   const [newToken, setNewToken] = useState('')
@@ -180,7 +178,6 @@ export default function AccountManager({ onClose }) {
   const [addedEmail, setAddedEmail] = useState('')
   const avatarInput = useRef(null)
   const bannerInput = useRef(null)
-  const postInput = useRef(null)
 
   const clearMessages = () => { setError(''); setNotice('') }
 
@@ -208,9 +205,6 @@ export default function AccountManager({ onClose }) {
     setPosts([])
     setTokens([])
     setNewToken('')
-    setPostBody('')
-    setPostFiles([])
-    setPostPreviews([])
     setPasswordForm({ current: '', next: '', confirm: '' })
     setAddedEmail('')
     setError('')
@@ -396,39 +390,6 @@ export default function AccountManager({ onClose }) {
     }, 'Пароль изменён')
   }
 
-  const pickPostPhotos = (event) => {
-    const files = Array.from(event.target.files || []).slice(0, 4)
-    postPreviews.forEach((p) => URL.revokeObjectURL(p.url))
-    setPostFiles(files)
-    setPostPreviews(files.map((f) => ({ name: f.name, url: URL.createObjectURL(f) })))
-    event.target.value = ''
-  }
-
-  const removePostPhoto = (index) => {
-    URL.revokeObjectURL(postPreviews[index].url)
-    setPostPreviews(postPreviews.filter((_, i) => i !== index))
-    setPostFiles(postFiles.filter((_, i) => i !== index))
-  }
-
-  const submitPost = () => {
-    clearMessages()
-    if (!postBody.trim()) return setError('Введите текст поста')
-    run(async () => {
-      const imageIds = []
-      for (const file of postFiles) {
-        const uploaded = await apiUpload('/upload', file)
-        imageIds.push(uploaded.id)
-      }
-      await api('/posts', { method: 'POST', body: { body: postBody.trim(), image_ids: imageIds } })
-      postPreviews.forEach((p) => URL.revokeObjectURL(p.url))
-      setPostBody('')
-      setPostFiles([])
-      setPostPreviews([])
-      const data = await api(`/users/${me.id}/posts`)
-      setPosts(data.posts || [])
-    }, 'Пост опубликован')
-  }
-
   const savePrivacy = () => {
     if (!privacy) return
     run(async () => {
@@ -610,12 +571,18 @@ export default function AccountManager({ onClose }) {
             <div className="acct-identity">
               <Avatar url={profile.avatar_url || me.avatar_url} size={56} />
               <div className="acct-identity-text">
-                <strong>{displayName(profile) || 'Без имени'}</strong>
+                <div className="acct-name-row">
+                  <strong>{displayName(profile) || 'Без имени'}</strong>
+                  {(profile.badges || []).filter((b) => /\/(Verified|MaxVerified)\.png$/i.test(b)).map((b) => (
+                    <img key={b} className="acct-name-mark" src={b} alt=""
+                      title={/MaxVerified\.png$/i.test(b) ? 'Max Verified' : 'Verified'} />
+                  ))}
+                </div>
                 <span className="muted">@{me.login} · {me.email || 'без почты'}</span>
+                {profile.kv && <span className="acct-kv">Официальный инстанс · KV</span>}
                 <div className="acct-badges">
-                  {me.email_verified && <M3eBadge size="small">Почта подтверждена</M3eBadge>}
-                  {profile.kv && <M3eBadge size="small">KV</M3eBadge>}
-                  {profile.badges?.map((b) => <img key={b} src={b} alt="" />)}
+                  {me.email_verified && <M3eBadge size="medium">Почта подтверждена</M3eBadge>}
+                  {(profile.badges || []).filter((b) => !/\/(Verified|MaxVerified)\.png$/i.test(b)).map((b) => <img key={b} src={b} alt="" />)}
                 </div>
               </div>
             </div>
@@ -715,40 +682,10 @@ export default function AccountManager({ onClose }) {
 
             {tab === 'posts' && (
               <div className="acct-tab-body">
-                <div className="acct-section">
-                  <h3>Новый пост</h3>
-                  <textarea
-                    className="acct-textarea"
-                    placeholder="Что нового?"
-                    rows={4}
-                    maxLength={10000}
-                    value={postBody}
-                    onChange={(e) => setPostBody(e.target.value)}
-                  />
-                  <div className="acct-counter">{postBody.length} / 10000</div>
-                  <div className="acct-photos">
-                    {postPreviews.map((preview, index) => (
-                      <div className="acct-photo" key={preview.url}>
-                        <img src={preview.url} alt={preview.name} />
-                        <button type="button" aria-label="Удалить фото" onClick={() => removePostPhoto(index)}>×</button>
-                      </div>
-                    ))}
-                    {postPreviews.length < 4 && (
-                      <button type="button" className="acct-photo-add" onClick={() => postInput.current?.click()}>
-                        <M3eIcon variant="rounded" name="add_photo_alternate" />
-                        <span>Фото {postPreviews.length}/4</span>
-                      </button>
-                    )}
-                  </div>
-                  <input ref={postInput} type="file" accept="image/*" multiple hidden onChange={pickPostPhotos} />
-                  <div className="acct-actions">
-                    <M3eButton variant="filled" size="small" shape="round" disabled={busy || !postBody.trim()} onClick={submitPost}>
-                      Опубликовать
-                    </M3eButton>
-                  </div>
-                </div>
-
-                <M3eDivider />
+                <M3eCallout variant="info" className="acct-callout">
+                  <span slot="label">Только просмотр</span>
+                  Публикации создаются только в мобильном приложении Kittee. С компьютера отправка постов недоступна.
+                </M3eCallout>
 
                 <div className="acct-section">
                   <h3>Мои публикации</h3>

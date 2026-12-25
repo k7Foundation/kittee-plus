@@ -687,6 +687,12 @@ type createPostRequest struct {
 }
 
 func (s *server) handleCreatePost(w http.ResponseWriter, r *http.Request) {
+	// Публикации создаются только из мобильного приложения Kittee.
+	// Браузерные запросы (с Origin/Referer) с компьютера запрещены.
+	if r.Header.Get("Origin") != "" || r.Header.Get("Referer") != "" {
+		jsonErr(w, http.StatusForbidden, "posts_mobile_only", "posts can only be created from the mobile app")
+		return
+	}
 	userID := r.Context().Value(userIDKey).(int64)
 	var req createPostRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
