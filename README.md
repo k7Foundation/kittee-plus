@@ -312,6 +312,11 @@ CIMD: `client_id` — HTTPS URL JSON-документа с метаданным�
 при неизвестном `kid` — один повторный запрос. Это нужен ChatGPT: его CIMD-документ
 объявляет `private_key_jwt`.
 
+Если CIMD-документ разрешает `none`, а клиент не присылает assertion (например,
+OpenAI connector присылает только `client_id`/`code`/`code_verifier`), сервер принимает
+`none`. Для клиентов без `none` в `token_endpoint_auth_methods_supported` assertion
+обязателен; иначе — `invalid_client`.
+
 Access token — это MCP-токен Kittee (`kpm_...`), выданный вошедшему пользователю; MCP-эндпоинт
 проверяет его через `/api/v1/me` и использует для API. ChatGPT/Codex находят метаданные и
 запускают поток; в форме нужен аккаунт Kittee. `MCP_BEARER_TOKEN` — статический bearer для

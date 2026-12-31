@@ -15,8 +15,11 @@ import (
 	"time"
 )
 
-func pkJWTSetup(t *testing.T) (*oauthServer, *rsa.PrivateKey, string, string, string) {
+func pkJWTSetup(t *testing.T, methods ...string) (*oauthServer, *rsa.PrivateKey, string, string, string) {
 	t.Helper()
+	if len(methods) == 0 {
+		methods = []string{"private_key_jwt"}
+	}
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +50,7 @@ func pkJWTSetup(t *testing.T) (*oauthServer, *rsa.PrivateKey, string, string, st
 			"grant_types":                           []string{"authorization_code", "refresh_token"},
 			"response_types":                        []string{"code"},
 			"token_endpoint_auth_method":            "private_key_jwt",
-			"token_endpoint_auth_methods_supported": []string{"none", "private_key_jwt"},
+			"token_endpoint_auth_methods_supported": methods,
 			"token_endpoint_auth_signing_alg":       "RS256",
 			"jwks_uri":                              "http://" + r.Host + "/jwks.json",
 		})
@@ -124,7 +127,7 @@ func pkJWTTokenRequest(t *testing.T, o *oauthServer, clientID, code, verifier, a
 }
 
 func TestPKJWTClientAuth(t *testing.T) {
-	o, priv, clientID, redirect, _ := pkJWTSetup(t)
+	o, priv, clientID, redirect, _ := pkJWTSetup(t, "private_key_jwt")
 	verifier := "test-verifier-123"
 	tokenURL := "http://example.com/token"
 	assertion := pkJWTAssertion(t, priv, clientID, tokenURL)
@@ -170,6 +173,16 @@ func TestPKJWTClientAuth(t *testing.T) {
 	rec = pkJWTTokenRequest(t, o, clientID, code4, verifier, pkJWTAssertionWith(t, priv, "http://example.com", clientID, tokenURL))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 for issuer-as-iss, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPKJWTNoneFallback(t *testing.T) {
+	o, _, clientID, redirect, _ := pkJWTSetup(t, "none", "private_key_jwt")
+	verifier := "test-verifier-none"
+	code := pkJWTIssueCode(o, clientID, redirect, verifier)
+	rec := pkJWTTokenRequest(t, o, clientID, code, verifier, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for none fallback, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 

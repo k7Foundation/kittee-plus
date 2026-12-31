@@ -22,6 +22,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +38,7 @@ type oauthClient struct {
 	CreatedAt    time.Time
 
 	TokenEndpointAuthMethod string
+	AuthMethods             []string
 	JWKSURI                 string
 	SigningAlg              string
 }
@@ -154,6 +156,15 @@ func b64uSHA256(s string) string {
 func hashToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return fmt.Sprintf("%x", sum)
+}
+
+func formKeys(r *http.Request) string {
+	keys := make([]string, 0, len(r.PostForm))
+	for k := range r.PostForm {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return strings.Join(keys, ",")
 }
 
 func randomToken() string {
@@ -378,6 +389,7 @@ func parseCIMDMeta(body []byte, clientID string) (*oauthClient, error) {
 		RedirectURIs:            m.RedirectURIs,
 		CreatedAt:               time.Now(),
 		TokenEndpointAuthMethod: method,
+		AuthMethods:             m.TokenEndpointAuthMethodsSupported,
 		JWKSURI:                 m.JWKSURI,
 		SigningAlg:              alg,
 	}, nil
@@ -747,6 +759,9 @@ func (o *oauthServer) handleToken(w http.ResponseWriter, r *http.Request) {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_request", "client_id, code and code_verifier are required")
 			return
 		}
+		log.Printf("oauth token grant=%s client_id_len=%d code_len=%d verifier_len=%d assertion_len=%d ct=%s keys=%s",
+			val("grant_type"), len(clientID), len(code), len(verifier), len(r.PostForm.Get("client_assertion")),
+			r.Header.Get("Content-Type"), formKeys(r))
 		client, err := o.resolveClient(clientID)
 		if err != nil {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_client", "invalid or unknown client")
@@ -836,10 +851,18 @@ func (o *oauthServer) verifyClientAuth(c *oauthClient, r *http.Request) error {
 		return fmt.Errorf("missing jwks_uri")
 	}
 	if r.PostForm.Get("client_assertion_type") != "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" {
+		if containsString(c.AuthMethods, "none") {
+			log.Printf("oauth client auth: %s accepted none (no assertion)", c.ID)
+			return nil
+		}
 		return fmt.Errorf("missing client assertion")
 	}
 	assertion := r.PostForm.Get("client_assertion")
 	if assertion == "" {
+		if containsString(c.AuthMethods, "none") {
+			log.Printf("oauth client auth: %s accepted none (empty assertion)", c.ID)
+			return nil
+		}
 		return fmt.Errorf("missing client assertion")
 	}
 	return o.verifyClientJWT(c, assertion, o.base(r))
