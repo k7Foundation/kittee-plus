@@ -5,6 +5,7 @@ import { M3eCallout } from '@m3e/react/callout'
 import { M3eCard } from '@m3e/react/card'
 import { M3eDivider } from '@m3e/react/divider'
 import { M3eIcon } from '@m3e/react/icon'
+import { M3eIconButton } from '@m3e/react/icon-button'
 import { M3eList, M3eListItem } from '@m3e/react/list'
 
 const API = '/api/v1'
@@ -542,7 +543,9 @@ export default function AccountManager({ onClose }) {
               </M3eButton>
             )}
             {onClose && (
-              <button type="button" className="acct-close" aria-label="Закрыть менеджер аккаунта" onClick={onClose}>×</button>
+              <M3eIconButton variant="standard" size="medium" aria-label="Закрыть менеджер аккаунта" onClick={onClose}>
+                <M3eIcon name="close" />
+              </M3eIconButton>
             )}
           </div>
         </div>

@@ -5,6 +5,7 @@ import { M3eCallout } from '@m3e/react/callout'
 import { M3eCard } from '@m3e/react/card'
 import { M3eDivider } from '@m3e/react/divider'
 import { M3eIcon } from '@m3e/react/icon'
+import { M3eIconButton } from '@m3e/react/icon-button'
 import { M3eSwitch } from '@m3e/react/switch'
 
 const API = '/api/v1'
@@ -882,14 +883,9 @@ export default function AdminPanel() {
                 {composePhotos.map((item, index) => (
                   <div className="adm-compose-photo" key={item.url}>
                     <img src={item.url} alt={item.name} />
-                    <button
-                      type="button"
-                      aria-label="Удалить картинку"
-                      disabled={composeBusy}
-                      onClick={() => removeComposePhoto(index)}
-                    >
-                      ×
-                    </button>
+                    <M3eIconButton variant="standard" size="small" aria-label="Удалить картинку" disabled={composeBusy} onClick={() => removeComposePhoto(index)}>
+                      <M3eIcon name="close" />
+                    </M3eIconButton>
                   </div>
                 ))}
                 {composePhotos.length < 4 && (
