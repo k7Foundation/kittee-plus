@@ -12,8 +12,10 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -218,6 +220,12 @@ func queryParams(pairs ...string) string {
 	return ""
 }
 
+func (c *apiClient) withToken(token string) *apiClient {
+	clone := *c
+	clone.token = token
+	return &clone
+}
+
 func (c *apiClient) callTool(name string, args map[string]any) (string, bool) {
 	var (
 		res any
@@ -368,7 +376,45 @@ func respond(out *bufio.Writer, id json.RawMessage, result any, rerr *rpcError) 
 	out.Flush()
 }
 
+// handleRPC executes one JSON-RPC method. notification=true means the request
+// has no response (JSON-RPC notification), used by both stdio and HTTP.
+func (c *apiClient) handleRPC(req rpcRequest) (result any, rerr *rpcError, notification bool) {
+	switch req.Method {
+	case "notifications/initialized", "notifications/cancelled":
+		return nil, nil, true
+	case "initialize":
+		return map[string]any{
+			"protocolVersion": protocolVersion,
+			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"serverInfo":      map[string]any{"name": "kitteeplus-mcp", "version": "0.2.0"},
+			"instructions":    "Kittee Plus tools: read feed/profiles/chats/notifications and create posts/comments/messages. Posts created with create_post are marked ai_generated.",
+		}, nil, false
+	case "ping":
+		return map[string]any{}, nil, false
+	case "tools/list":
+		return map[string]any{"tools": tools()}, nil, false
+	case "tools/call":
+		var params struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			return nil, &rpcError{Code: -32602, Message: "invalid params"}, false
+		}
+		text, isErr := c.callTool(params.Name, params.Arguments)
+		return map[string]any{
+			"content": []map[string]any{{"type": "text", "text": text}},
+			"isError": isErr,
+		}, nil, false
+	default:
+		return nil, &rpcError{Code: -32601, Message: "method not found: " + req.Method}, false
+	}
+}
+
 func main() {
+	httpAddr := flag.String("http", "", "run Streamable HTTP MCP on this address (e.g. :8080) instead of stdio")
+	flag.Parse()
+
 	apiURL := strings.TrimRight(os.Getenv("KITTEEPLUS_API_URL"), "/")
 	if apiURL == "" {
 		apiURL = "http://127.0.0.1:8494"
@@ -377,6 +423,16 @@ func main() {
 		baseURL: apiURL,
 		token:   strings.TrimSpace(os.Getenv("KITTEEPLUS_TOKEN")),
 		http:    &http.Client{Timeout: 30 * time.Second},
+	}
+
+	if strings.TrimSpace(*httpAddr) != "" {
+		srv := &http.Server{
+			Addr:              *httpAddr,
+			Handler:           newHTTPMCP(client, os.Getenv("MCP_BEARER_TOKEN")),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		log.Printf("mcp http listening on %s", *httpAddr)
+		log.Fatalf("mcp http: %v", srv.ListenAndServe())
 	}
 
 	in := bufio.NewScanner(os.Stdin)
@@ -393,37 +449,10 @@ func main() {
 			respond(out, json.RawMessage("null"), nil, &rpcError{Code: -32700, Message: "parse error"})
 			continue
 		}
-		switch req.Method {
-		case "initialize":
-			respond(out, req.ID, map[string]any{
-				"protocolVersion": protocolVersion,
-				"capabilities":    map[string]any{"tools": map[string]any{}},
-				"serverInfo":      map[string]any{"name": "kitteeplus-mcp", "version": "0.1.0"},
-			}, nil)
-		case "notifications/initialized", "notifications/cancelled":
-			// notification without response
-		case "ping":
-			respond(out, req.ID, map[string]any{}, nil)
-		case "tools/list":
-			respond(out, req.ID, map[string]any{"tools": tools()}, nil)
-		case "tools/call":
-			var params struct {
-				Name      string         `json:"name"`
-				Arguments map[string]any `json:"arguments"`
-			}
-			if err := json.Unmarshal(req.Params, &params); err != nil {
-				respond(out, req.ID, nil, &rpcError{Code: -32602, Message: "invalid params"})
-				continue
-			}
-			text, isErr := client.callTool(params.Name, params.Arguments)
-			respond(out, req.ID, map[string]any{
-				"content": []map[string]any{{"type": "text", "text": text}},
-				"isError": isErr,
-			}, nil)
-		default:
-			if len(req.ID) > 0 {
-				respond(out, req.ID, nil, &rpcError{Code: -32601, Message: "method not found: " + req.Method})
-			}
+		result, rerr, notification := client.handleRPC(req)
+		if notification || len(req.ID) == 0 {
+			continue
 		}
+		respond(out, req.ID, result, rerr)
 	}
 }

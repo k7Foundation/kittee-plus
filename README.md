@@ -225,7 +225,7 @@ API: `GET /api/v1/privacy` возвращает текущие значения 
 
 ## MCP-сервер для нейросетей
 
-В `cmd/kitteeplus-mcp` есть MCP-сервер (stdio, JSON-RPC 2.0), который отдаёт API Kittee Plus как инструменты для LLM/агентов: конфиг, лента, рекомендации, посты, лайки, комментарии, профили, группы, чаты, друзья, уведомления, верификация почты, создание MCP-токенов/ботов и репорты.
+В `cmd/kitteeplus-mcp` есть MCP-сервер (JSON-RPC 2.0), который отдаёт API Kittee Plus как инструменты для LLM/агентов: конфиг, лента, рекомендации, посты, лайки, комментарии, профили, группы, чаты, друзья, уведомления, верификация почты, создание MCP-токенов/ботов и репорты. По умолчанию он работает по **stdio** (для локальных клиентов), но умеет и **Streamable HTTP** (`-http ADDR`, endpoint `/mcp`).
 Посты, созданные через MCP (`create_post`), автоматически получают метку `ai_generated: true`
 (в лентах и рекомендациях у поста есть поле `ai_generated`).
 
@@ -236,9 +236,14 @@ go build -o kitteeplus-mcp ./cmd/kitteeplus-mcp
 Переменные окружения:
 
 - `KITTEEPLUS_API_URL` — базовый URL API (по умолчанию `http://127.0.0.1:8494`);
-- `KITTEEPLUS_TOKEN` — Bearer-токен сессии для приватных методов.
+- `KITTEEPLUS_TOKEN` — токен Kittee API (MCP-токен `kpm_...` или сессионный) для приватных методов;
+- `MCP_BEARER_TOKEN` — опциональный отдельный Bearer-токен для самого MCP-эндпоинта (только HTTP).
+  Если не задан, эндпоинт не требует transport-аутентификации — не выставляйте его публично
+  без другой защиты/туннеля.
 
-Пример конфигурации MCP-клиента:
+### stdio (по умолчанию)
+
+Процесс запускает клиент, обмен идёт через stdin/stdout. Пример конфигурации MCP-клиента:
 
 ```json
 {
@@ -253,6 +258,57 @@ go build -o kitteeplus-mcp ./cmd/kitteeplus-mcp
   }
 }
 ```
+
+### Streamable HTTP
+
+Запуск:
+
+```bash
+KITTEEPLUS_API_URL=https://kitteeplus.nikiya.xyz \
+KITTEEPLUS_TOKEN='kpm_...' \
+MCP_BEARER_TOKEN='<mcp-bearer>' \
+./kitteeplus-mcp -http :8080
+```
+
+Клиент подключается к `http://127.0.0.1:8080/mcp` (или к вашему домену). Транспорт: POST
+JSON-RPC 2.0 с JSON-ответами; `initialize` возвращает `Mcp-Session-Id`, его нужно повторять
+в заголовке `Mcp-Session-Id`; `DELETE /mcp` завершает сессию. `GET`/SSE не поддерживается
+(405), батчи JSON-RPC не поддерживаются. Для публичного использования поставьте за reverse
+proxy с TLS (Caddy/nginx). OAuth встроен в тот же `/mcp` (см. ниже), поэтому ChatGPT может
+использовать его; статический `MCP_BEARER_TOKEN` удобен для автоматизации/Codex. Codex умеет
+HTTP с bearer:
+
+```toml
+[mcp_servers.kitteeplus]
+url = "https://your-host/mcp"
+bearer_token_env_var = "KITTEEPLUS_MCP_BEARER"
+```
+
+где `KITTEEPLUS_MCP_BEARER` в окружении Codex совпадает с `MCP_BEARER_TOKEN` сервера;
+`KITTEEPLUS_TOKEN` и `MCP_BEARER_TOKEN` задаются на сервере MCP.
+
+### OAuth
+
+`/mcp` также выступает OAuth authorization server (authorization code + PKCE, DCR):
+
+- `GET /.well-known/oauth-protected-resource` — metadata ресурса;
+- `GET /.well-known/oauth-authorization-server` — metadata сервера авторизации;
+- `POST /register` — Dynamic Client Registration (public-клиент, PKCE S256 обязателен);
+- `GET|POST /authorize` — форма логина Kittee (login/email + password), после успеха 302 с `code`;
+- `POST /token` — обмен code (PKCE) и refresh_token.
+
+Access token — это MCP-токен Kittee (`kpm_...`), выданный вошедшему пользователю; MCP-эндпоинт
+проверяет его через `/api/v1/me` и использует для API. ChatGPT/Codex находят метаданные и
+запускают поток; в форме нужен аккаунт Kittee. `MCP_BEARER_TOKEN` — статический bearer для
+автоматизации (мапится на `KITTEEPLUS_TOKEN`, бот-токен).
+Ограничения: DCR поддерживается, CIMD (client_id как URL) — нет; endpoint revocation не
+реализован; SSE/GET (405) и JSON-RPC батчи не поддерживаются; access token — длительный
+Kittee MCP-токен, refresh выдаёт новый refresh token с тем же access token.
+
+Windows: `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o kitteeplus-mcp.exe ./cmd/kitteeplus-mcp`
+(или сборка на Windows), затем `.\kitteeplus-mcp.exe -http :8080` для localhost или
+`-http 0.0.0.0:8080` для сети; для публичного ChatGPT-плагина используй OAuth (или статический
+bearer для автоматизации).
 
 ## Инициализация БД
 

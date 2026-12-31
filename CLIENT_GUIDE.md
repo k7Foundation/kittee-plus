@@ -751,6 +751,15 @@ URL должен быть `http`/`https`, иначе `400 invalid_url`.
 MCP-токен привязан к аккаунту пользователя и используется в MCP-клиентах/агентах
 (например, в конфиге `mcpServers`) как `KITTEEPLUS_TOKEN`.
 
+MCP-сервер `kitteeplus-mcp` можно запускать двумя транспортами: stdio (по умолчанию,
+для локальных клиентов) или Streamable HTTP (`./kitteeplus-mcp -http :8080`,
+endpoint `/mcp`). Для HTTP/удалённых клиентов (Codex HTTP и т.п.) используйте
+HTTP-режим; для локальных — stdio. В HTTP-режиме `KITTEEPLUS_TOKEN` остаётся
+токеном Kittee API, а `MCP_BEARER_TOKEN` — опциональный отдельный Bearer для самого
+MCP-эндпоинта. HTTP-эндпоинт также поддерживает OAuth (DCR, authorization code + PKCE,
+форма логина Kittee; access token — MCP-токен Kittee), а `MCP_BEARER_TOKEN` — статический
+bearer для автоматизации; подробности в README.
+
 1. Пользователь открывает раздел «MCP / AI-доступ».
 2. Клиент запрашивает список: `GET /api/v1/mcp/tokens`.
 3. По кнопке «Создать токен»: `POST /api/v1/mcp/tokens` с `{"name": "Мой iPhone"}`.
