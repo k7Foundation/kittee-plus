@@ -78,7 +78,8 @@ func (h *httpMCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.oauth.handleRegister(w, r)
 	case "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp":
 		h.oauth.handleProtectedResource(w, r)
-	case "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration":
+	case "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration",
+		"/.well-known/oauth-authorization-server/mcp", "/.well-known/openid-configuration/mcp":
 		h.oauth.handleASMetadata(w, r)
 	default:
 		http.NotFound(w, r)
