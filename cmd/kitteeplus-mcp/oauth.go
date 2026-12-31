@@ -5,12 +5,14 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -26,6 +28,24 @@ type oauthClient struct {
 	ID           string
 	RedirectURIs []string
 	CreatedAt    time.Time
+}
+
+type oauthClientMeta struct {
+	ClientID                string   `json:"client_id"`
+	ClientName              string   `json:"client_name"`
+	RedirectURIs            []string `json:"redirect_uris"`
+	GrantTypes              []string `json:"grant_types"`
+	ResponseTypes           []string `json:"response_types"`
+	TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method"`
+	ClientURI               string   `json:"client_uri"`
+	LogoURI                 string   `json:"logo_uri"`
+	TOSURI                  string   `json:"tos_uri"`
+	PolicyURI               string   `json:"policy_uri"`
+}
+
+type cidmEntry struct {
+	client  *oauthClient
+	expires time.Time
 }
 
 type oauthCode struct {
@@ -50,24 +70,29 @@ type oauthServer struct {
 	kitteeToken  string
 	publicBase   string
 
-	mu          sync.Mutex
-	clients     map[string]*oauthClient
-	codes       map[string]*oauthCode
-	refreshes   map[string]*oauthRefresh
-	validTokens map[string]time.Time
+	mu                sync.Mutex
+	clients           map[string]*oauthClient
+	codes             map[string]*oauthCode
+	refreshes         map[string]*oauthRefresh
+	validTokens       map[string]time.Time
+	cidmMu            sync.Mutex
+	cidm              map[string]cidmEntry
+	allowLoopbackHTTP bool
 }
 
-func newOAuthServer(apiBase string, httpClient *http.Client, staticBearer, kitteeToken, publicBase string) *oauthServer {
+func newOAuthServer(apiBase string, httpClient *http.Client, staticBearer, kitteeToken, publicBase string, allowLoopbackHTTP bool) *oauthServer {
 	return &oauthServer{
-		apiBase:      apiBase,
-		httpClient:   httpClient,
-		staticBearer: staticBearer,
-		kitteeToken:  kitteeToken,
-		publicBase:   publicBase,
-		clients:      map[string]*oauthClient{},
-		codes:        map[string]*oauthCode{},
-		refreshes:    map[string]*oauthRefresh{},
-		validTokens:  map[string]time.Time{},
+		apiBase:           apiBase,
+		httpClient:        httpClient,
+		staticBearer:      staticBearer,
+		kitteeToken:       kitteeToken,
+		publicBase:        publicBase,
+		clients:           map[string]*oauthClient{},
+		codes:             map[string]*oauthCode{},
+		refreshes:         map[string]*oauthRefresh{},
+		validTokens:       map[string]time.Time{},
+		cidm:              map[string]cidmEntry{},
+		allowLoopbackHTTP: allowLoopbackHTTP,
 	}
 }
 
@@ -149,6 +174,7 @@ func (o *oauthServer) handleASMetadata(w http.ResponseWriter, r *http.Request) {
 		"code_challenge_methods_supported":      []string{"S256"},
 		"token_endpoint_auth_methods_supported": []string{"none"},
 		"scopes_supported":                      []string{"kittee"},
+		"client_id_metadata_document_supported": true,
 	})
 }
 
@@ -227,12 +253,226 @@ func (o *oauthServer) findClient(clientID string) (*oauthClient, bool) {
 	return c, ok
 }
 
+func (o *oauthServer) resolveClient(clientID string) (*oauthClient, error) {
+	if c, ok := o.findClient(clientID); ok {
+		return c, nil
+	}
+	if !isCIDDClientID(clientID, o.allowLoopbackHTTP) {
+		return nil, fmt.Errorf("invalid_client")
+	}
+	o.cidmMu.Lock()
+	if e, ok := o.cidm[clientID]; ok && time.Now().Before(e.expires) {
+		c := e.client
+		o.cidmMu.Unlock()
+		return c, nil
+	}
+	o.cidmMu.Unlock()
+
+	c, err := o.loadCIMD(clientID)
+	if err != nil {
+		log.Printf("cimd resolve %s: %v", clientID, err)
+		return nil, fmt.Errorf("invalid_client")
+	}
+	o.cidmMu.Lock()
+	o.cidm[clientID] = cidmEntry{client: c, expires: time.Now().Add(5 * time.Minute)}
+	o.cidmMu.Unlock()
+	return c, nil
+}
+
+func (o *oauthServer) loadCIMD(clientID string) (*oauthClient, error) {
+	body, err := o.fetchCIDDocument(context.Background(), clientID)
+	if err != nil {
+		return nil, err
+	}
+	return parseCIMDMeta(body, clientID)
+}
+
+func parseCIMDMeta(body []byte, clientID string) (*oauthClient, error) {
+	var m oauthClientMeta
+	if err := json.Unmarshal(body, &m); err != nil {
+		return nil, fmt.Errorf("invalid json")
+	}
+	if m.ClientID != clientID {
+		return nil, fmt.Errorf("client_id mismatch")
+	}
+	if strings.TrimSpace(m.ClientName) == "" || len(m.RedirectURIs) == 0 {
+		return nil, fmt.Errorf("missing required fields")
+	}
+	grants := m.GrantTypes
+	if len(grants) == 0 {
+		grants = []string{"authorization_code"}
+	}
+	for _, g := range grants {
+		if g != "authorization_code" && g != "refresh_token" {
+			return nil, fmt.Errorf("invalid grant_types")
+		}
+	}
+	resp := m.ResponseTypes
+	if len(resp) == 0 {
+		resp = []string{"code"}
+	}
+	if len(resp) != 1 || resp[0] != "code" {
+		return nil, fmt.Errorf("invalid response_types")
+	}
+	if m.TokenEndpointAuthMethod != "" && m.TokenEndpointAuthMethod != "none" {
+		return nil, fmt.Errorf("invalid token_endpoint_auth_method")
+	}
+	for _, ru := range m.RedirectURIs {
+		if !validCIMDRedirectURI(ru) {
+			return nil, fmt.Errorf("invalid redirect_uri")
+		}
+	}
+	for _, u := range []string{m.ClientURI, m.LogoURI, m.TOSURI, m.PolicyURI} {
+		if u == "" {
+			continue
+		}
+		p, err := url.Parse(u)
+		if err != nil || p.Scheme != "https" {
+			return nil, fmt.Errorf("invalid metadata URL")
+		}
+	}
+	return &oauthClient{ID: clientID, RedirectURIs: m.RedirectURIs, CreatedAt: time.Now()}, nil
+}
+
+func validCIMDRedirectURI(ru string) bool {
+	u, err := url.Parse(ru)
+	if err != nil || u.Scheme == "" {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return u.Host != ""
+	case "http":
+		host := u.Hostname()
+		return host == "localhost" || host == "127.0.0.1" || host == "::1"
+	default:
+		// Custom/native app scheme, e.g. com.example.app:/callback
+		return strings.Contains(u.Scheme, ".") && u.Host == "" && (u.Opaque != "" || u.Path != "")
+	}
+}
+
+func isCIDDClientID(s string, allowLoopbackHTTP bool) bool {
+	u, err := url.Parse(s)
+	if err != nil || u.User != nil || u.Fragment != "" || u.Host == "" {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return u.Path != ""
+	case "http":
+		if !allowLoopbackHTTP {
+			return false
+		}
+		return isLoopbackHost(u.Hostname()) && u.Path != ""
+	default:
+		return false
+	}
+}
+
+func isLoopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func isLoopbackIP(ip net.IP) bool {
+	return ip != nil && ip.IsLoopback()
+}
+
+func isBlockedIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	if ip.IsUnspecified() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+		return true
+	}
+	if v4 := ip.To4(); v4 != nil && v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
+		return true // CGNAT
+	}
+	return false
+}
+
+func (o *oauthServer) fetchCIDDocument(ctx context.Context, clientID string) ([]byte, error) {
+	u, err := url.Parse(clientID)
+	if err != nil {
+		return nil, err
+	}
+	if u.User != nil || u.Fragment != "" || u.Host == "" || u.Path == "" {
+		return nil, fmt.Errorf("invalid client metadata URL")
+	}
+	loopback := isLoopbackHost(u.Hostname())
+	if u.Scheme != "https" && !(o.allowLoopbackHTTP && loopback) {
+		return nil, fmt.Errorf("unsupported scheme")
+	}
+	if u.Scheme == "http" && !loopback {
+		return nil, fmt.Errorf("insecure scheme")
+	}
+
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	transport := &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := net.LookupHost(host)
+			if err != nil {
+				return nil, err
+			}
+			for _, raw := range ips {
+				ip := net.ParseIP(raw)
+				if ip == nil {
+					continue
+				}
+				if o.allowLoopbackHTTP && isLoopbackIP(ip) {
+					return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+				}
+				if !isBlockedIP(ip) {
+					return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+				}
+			}
+			return nil, fmt.Errorf("address blocked")
+		},
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+	}
+	client := &http.Client{
+		Transport: transport,
+		Timeout:   8 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, clientID, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > 64<<10 {
+		return nil, fmt.Errorf("metadata too large")
+	}
+	return body, nil
+}
+
 func (o *oauthServer) validateAuthorize(p authorizeRequest) error {
 	if p.ResponseType != "code" {
 		return fmt.Errorf("unsupported response_type")
 	}
-	c, ok := o.findClient(p.ClientID)
-	if !ok {
+	c, err := o.resolveClient(p.ClientID)
+	if err != nil {
 		return fmt.Errorf("invalid_client")
 	}
 	okRedirect := false

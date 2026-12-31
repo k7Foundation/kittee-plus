@@ -289,21 +289,29 @@ bearer_token_env_var = "KITTEEPLUS_MCP_BEARER"
 
 ### OAuth
 
-`/mcp` также выступает OAuth authorization server (authorization code + PKCE, DCR):
+`/mcp` также выступает OAuth authorization server (authorization code + PKCE; DCR и CIMD):
 
 - `GET /.well-known/oauth-protected-resource` — metadata ресурса;
-- `GET /.well-known/oauth-authorization-server` — metadata сервера авторизации;
+- `GET /.well-known/oauth-authorization-server` — metadata сервера авторизации
+  (включает `client_id_metadata_document_supported: true`);
 - `POST /register` — Dynamic Client Registration (public-клиент, PKCE S256 обязателен);
 - `GET|POST /authorize` — форма логина Kittee (login/email + password), после успеха 302 с `code`;
 - `POST /token` — обмен code (PKCE) и refresh_token.
+
+CIMD: `client_id` — HTTPS URL JSON-документа с метаданными клиента (в документе
+`client_id` должен совпадать с URL, нужны `client_name` и `redirect_uris`;
+допустимы https/loopback/custom-app redirect URI и `token_endpoint_auth_method: none`).
+Сервер загружает документ (без редиректов, с ограничением размера/SSRF, кеш ~5 минут)
+и валидирует его перед показом формы логина. Для локальных тестов http-loopback можно
+разрешить переменной `MCP_CIMD_ALLOW_LOOPBACK_HTTP=1` (в продакшене не нужна).
 
 Access token — это MCP-токен Kittee (`kpm_...`), выданный вошедшему пользователю; MCP-эндпоинт
 проверяет его через `/api/v1/me` и использует для API. ChatGPT/Codex находят метаданные и
 запускают поток; в форме нужен аккаунт Kittee. `MCP_BEARER_TOKEN` — статический bearer для
 автоматизации (мапится на `KITTEEPLUS_TOKEN`, бот-токен).
-Ограничения: DCR поддерживается, CIMD (client_id как URL) — нет; endpoint revocation не
-реализован; SSE/GET (405) и JSON-RPC батчи не поддерживаются; access token — длительный
-Kittee MCP-токен, refresh выдаёт новый refresh token с тем же access token.
+Ограничения: endpoint revocation не реализован; SSE/GET (405) и JSON-RPC батчи не
+поддерживаются; access token — длительный Kittee MCP-токен, refresh выдаёт новый refresh
+token с тем же access token.
 
 Windows: `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o kitteeplus-mcp.exe ./cmd/kitteeplus-mcp`
 (или сборка на Windows), затем `.\kitteeplus-mcp.exe -http :8080` для localhost или

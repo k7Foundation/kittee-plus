@@ -30,7 +30,7 @@ func newHTTPMCP(client *apiClient, bearer string) *httpMCP {
 		sessions: make(map[string]struct{}),
 		bearer:   strings.TrimSpace(bearer),
 	}
-	h.oauth = newOAuthServer(client.baseURL, client.http, h.bearer, client.token, os.Getenv("MCP_PUBLIC_BASE_URL"))
+	h.oauth = newOAuthServer(client.baseURL, client.http, h.bearer, client.token, os.Getenv("MCP_PUBLIC_BASE_URL"), os.Getenv("MCP_CIMD_ALLOW_LOOPBACK_HTTP") == "1")
 	return h
 }
 
