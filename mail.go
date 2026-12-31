@@ -28,7 +28,7 @@ func smtpConfigured(cfg SMTPConfig) bool {
 	return cfg.Host != "" && cfg.User != "" && cfg.Pass != "" && cfg.FromEmail != ""
 }
 
-func sendVerificationMailAsync(cfg SMTPConfig, verifyURL, to, token string) {
+func sendVerificationMailAsync(cfg SMTPConfig, verifyURL, to, token, code string) {
 	if !smtpConfigured(cfg) {
 		// SMTP не настроен (режим «без почты») — письмо не отправляем.
 		return
@@ -46,18 +46,28 @@ func sendVerificationMailAsync(cfg SMTPConfig, verifyURL, to, token string) {
 				log.Printf("mail panic for %s: %v", to, r)
 			}
 		}()
-		if err := sendVerificationMail(cfg, verifyURL, to, token); err != nil {
+		if err := sendVerificationMail(cfg, verifyURL, to, token, code); err != nil {
 			log.Printf("verification mail to %s: %v", to, err)
 		}
 	}()
 }
 
-func sendVerificationMail(cfg SMTPConfig, verifyURL, to, token string) error {
-	link := strings.TrimRight(verifyURL, "/") + "?token=" + url.QueryEscape(token)
-	subject := "Kittee Plus — подтверждение электронной почты"
-	body := "Добро пожаловать в Kittee Plus!\n\n" +
-		"Перейдите по ссылке, чтобы подтвердить свою почту:\n" + link + "\n\n" +
+func verificationEmailBody(code, verifyURL, to, token string) string {
+	webLink := strings.TrimRight(verifyURL, "/") + "?token=" + url.QueryEscape(token)
+	deepLink := "kitteeplus://verify?token=" + url.QueryEscape(token) +
+		"&code=" + url.QueryEscape(code) +
+		"&email=" + url.QueryEscape(to)
+	return "Добро пожаловать в Kittee Plus!\n\n" +
+		"Код подтверждения: " + code + "\n" +
+		"Код действует 10 минут. Введите его в приложении.\n\n" +
+		"Или откройте ссылку, чтобы подтвердить почту:\n" + webLink + "\n" +
+		"В приложении: " + deepLink + "\n\n" +
 		"Если вы не регистрировались в Kittee Plus — просто проигнорируйте это письмо.\n"
+}
+
+func sendVerificationMail(cfg SMTPConfig, verifyURL, to, token, code string) error {
+	subject := "Kittee Plus — подтверждение электронной почты"
+	body := verificationEmailBody(code, verifyURL, to, token)
 	return sendSMTP(cfg, to, subject, body)
 }
 

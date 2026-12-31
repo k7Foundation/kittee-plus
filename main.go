@@ -278,6 +278,7 @@ func main() {
 	mux.HandleFunc("/api/register", s.handleRegister)
 	mux.HandleFunc("/api/login", s.handleLogin)
 	mux.HandleFunc("/api/verify", s.handleVerifyEmail)
+	mux.HandleFunc("/api/verifycode", s.handleVerifyCode)
 	mux.HandleFunc("/api/resend-verification", s.handleResendVerification)
 	mux.HandleFunc("/api/doineedtoreverifyemail", s.handleDoINeedToVerifyEmail)
 	mux.HandleFunc("/api/me", s.withAuth(s.handleMe))

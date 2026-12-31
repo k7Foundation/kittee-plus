@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"golang.org/x/crypto/bcrypt"
 	"log"
+	"math/big"
 	"net/http"
 	"net/mail"
 	"regexp"
@@ -29,6 +30,9 @@ import (
 const (
 	sessionTTL     = 30 * 24 * time.Hour
 	resendCooldown = 60 * time.Second
+
+	verificationCodeTTL      = 10 * time.Minute
+	verificationCodeMaxTries = 5
 )
 
 // passwordIterations keeps hashing tunable so the CPU can be protected on a
@@ -41,6 +45,26 @@ func passwordIterations(cfg *Config) int {
 }
 
 var loginRE = regexp.MustCompile(`^[A-Za-z0-9_]{3,32}$`)
+
+var verificationCodeRE = regexp.MustCompile(`^[0-9]{6}$`)
+
+// generateVerificationCode returns a uniformly random 6-digit code;
+// leading zeros are allowed (the code is a string, not a number).
+func generateVerificationCode() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%06d", n.Int64()), nil
+}
+
+// hashVerificationCode stores only a hash of the code. The pepper is the
+// existing server secret; a DB dump alone should not allow brute-forcing
+// 6-digit codes. Rotating the pepper invalidates pending codes (resend).
+func hashVerificationCode(code, pepper string) string {
+	sum := sha256.Sum256([]byte(code + "\n" + pepper))
+	return hex.EncodeToString(sum[:])
+}
 
 type contextKey string
 
@@ -177,13 +201,20 @@ func (s *server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not generate token")
 		return
 	}
+	code, err := generateVerificationCode()
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not generate code")
+		return
+	}
+	codeHash := hashVerificationCode(code, s.cfg.ChatEncryptionKey)
 
 	var userID int64
 	err = s.pool.QueryRow(r.Context(), `
-		INSERT INTO users (email, username, displayusername, password, verification_token, verification_sent_at)
-		VALUES ($1, '@' || $2, $2, $3, $4, now())
+		INSERT INTO users (email, username, displayusername, password, verification_token, verification_sent_at,
+		                   verification_code_hash, verification_code_sent_at)
+		VALUES ($1, '@' || $2, $2, $3, $4, now(), $5, now())
 		RETURNING id`,
-		req.Email, req.Login, passwordHash, token).Scan(&userID)
+		req.Email, req.Login, passwordHash, token, codeHash).Scan(&userID)
 	if err != nil {
 		if isUniqueViolation(err) {
 			jsonErr(w, http.StatusConflict, "conflict", "email or login already in use")
@@ -194,7 +225,7 @@ func (s *server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sendVerificationMailAsync(s.cfg.SMTP, s.cfg.VerifyURL, req.Email, token)
+	sendVerificationMailAsync(s.cfg.SMTP, s.cfg.VerifyURL, req.Email, token, code)
 
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"status":  "ok",
@@ -318,6 +349,143 @@ func (s *server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type verifyCodeRequest struct {
+	Email string `json:"email"`
+	Code  string `json:"code"`
+}
+
+// handleVerifyCode confirms the email by a 6-digit code sent by e-mail.
+// On success it also issues a session, so a mobile client can continue
+// without a separate login.
+func (s *server) handleVerifyCode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		jsonErr(w, http.StatusMethodNotAllowed, "method_not_allowed", "POST required")
+		return
+	}
+	var req verifyCodeRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	code := strings.TrimSpace(req.Code)
+	if email == "" || !verificationCodeRE.MatchString(code) {
+		jsonErr(w, http.StatusBadRequest, "invalid_request", "email and a 6-digit code are required")
+		return
+	}
+
+	var (
+		userID     int64
+		verified   bool
+		banned     bool
+		codeHash   *string
+		codeSentAt *time.Time
+		attempts   int
+	)
+	err := s.pool.QueryRow(r.Context(), `
+		SELECT u.id, u.email_verified, COALESCE(a.is_banned, false),
+		       u.verification_code_hash, u.verification_code_sent_at,
+		       u.verification_code_attempts
+		FROM users u
+		LEFT JOIN advcusers a ON a.user_id = u.id
+		WHERE u.email = $1`, email).Scan(&userID, &verified, &banned, &codeHash, &codeSentAt, &attempts)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Не раскрываем, существует ли аккаунт.
+		jsonErr(w, http.StatusBadRequest, "invalid_code", "code is invalid or expired")
+		return
+	}
+	if err != nil {
+		log.Printf("verifycode query: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not verify email")
+		return
+	}
+	if verified {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "message": "email already verified"})
+		return
+	}
+	if banned {
+		jsonErr(w, http.StatusForbidden, "account_banned", "account is banned")
+		return
+	}
+	if codeHash == nil || codeSentAt == nil || time.Since(*codeSentAt) > verificationCodeTTL {
+		jsonErr(w, http.StatusBadRequest, "code_expired", "verification code is missing or expired; request a new one")
+		return
+	}
+	if attempts >= verificationCodeMaxTries {
+		jsonErr(w, http.StatusTooManyRequests, "too_many_attempts", "too many attempts; request a new code")
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(*codeHash), []byte(hashVerificationCode(code, s.cfg.ChatEncryptionKey))) != 1 {
+		if _, err := s.pool.Exec(r.Context(), `
+			UPDATE users SET verification_code_attempts = verification_code_attempts + 1
+			WHERE id = $1`, userID); err != nil {
+			log.Printf("verifycode attempts update: %v", err)
+		}
+		jsonErr(w, http.StatusBadRequest, "invalid_code", "code is invalid")
+		return
+	}
+
+	token, err := randomToken()
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not generate token")
+		return
+	}
+	expiresAt := time.Now().Add(sessionTTL)
+
+	tx, err := s.pool.Begin(r.Context())
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not start transaction")
+		return
+	}
+	defer tx.Rollback(r.Context())
+
+	if _, err := tx.Exec(r.Context(), `
+		UPDATE users
+		SET email_verified = true, verified = true, verification_token = NULL,
+		    verification_sent_at = NULL, verification_code_hash = NULL,
+		    verification_code_sent_at = NULL, verification_code_attempts = 0
+		WHERE id = $1`, userID); err != nil {
+		log.Printf("verifycode verify update: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not verify email")
+		return
+	}
+	if _, err := tx.Exec(r.Context(), `
+		INSERT INTO sessions (token_hash, user_id, expires_at)
+		VALUES ($1, $2, $3)`, hashToken(token), userID, expiresAt); err != nil {
+		log.Printf("verifycode session insert: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not create session")
+		return
+	}
+	var login, avatarURL string
+	if err := tx.QueryRow(r.Context(), `
+		SELECT ltrim(username, '@'), COALESCE(avatar_url, '/assets/noavatar.png')
+		FROM users WHERE id = $1`, userID).Scan(&login, &avatarURL); err != nil {
+		log.Printf("verifycode user query: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not load user")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		log.Printf("verifycode commit: %v", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not verify email")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":     "ok",
+		"message":    "email verified",
+		"token":      token,
+		"expires_at": expiresAt,
+		"user": map[string]any{
+			"id":             userID,
+			"email":          email,
+			"email_missing":  false,
+			"login":          login,
+			"email_verified": true,
+			"avatar_url":     avatarURL,
+		},
+	})
+}
+
 type resendRequest struct {
 	Email string `json:"email"`
 }
@@ -355,13 +523,22 @@ func (s *server) handleResendVerification(w http.ResponseWriter, r *http.Request
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not generate token")
 		return
 	}
+	code, err := generateVerificationCode()
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not generate code")
+		return
+	}
+	codeHash := hashVerificationCode(code, s.cfg.ChatEncryptionKey)
 	if _, err := s.pool.Exec(r.Context(), `
-		UPDATE users SET verification_token = $1, verification_sent_at = now() WHERE id = $2`, token, userID); err != nil {
+		UPDATE users SET verification_token = $1, verification_sent_at = now(),
+		                verification_code_hash = $2, verification_code_sent_at = now(),
+		                verification_code_attempts = 0
+		WHERE id = $3`, token, codeHash, userID); err != nil {
 		log.Printf("resend update: %v", err)
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not resend verification")
 		return
 	}
-	sendVerificationMailAsync(s.cfg.SMTP, s.cfg.VerifyURL, email, token)
+	sendVerificationMailAsync(s.cfg.SMTP, s.cfg.VerifyURL, email, token, code)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -435,15 +612,23 @@ func (s *server) handleDoINeedToVerifyEmail(w http.ResponseWriter, r *http.Reque
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not generate token")
 		return
 	}
+	code, err := generateVerificationCode()
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not generate code")
+		return
+	}
+	codeHash := hashVerificationCode(code, s.cfg.ChatEncryptionKey)
 	var sentAt time.Time
 	if err := s.pool.QueryRow(r.Context(), `
-		UPDATE users SET verification_token = $1, verification_sent_at = now()
-		WHERE id = $2 RETURNING verification_sent_at`, token, userID).Scan(&sentAt); err != nil {
+		UPDATE users SET verification_token = $1, verification_sent_at = now(),
+		                verification_code_hash = $2, verification_code_sent_at = now(),
+		                verification_code_attempts = 0
+		WHERE id = $3 RETURNING verification_sent_at`, token, codeHash, userID).Scan(&sentAt); err != nil {
 		log.Printf("doineedtoreverifyemail update: %v", err)
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not request verification")
 		return
 	}
-	sendVerificationMailAsync(s.cfg.SMTP, s.cfg.VerifyURL, email, token)
+	sendVerificationMailAsync(s.cfg.SMTP, s.cfg.VerifyURL, email, token, code)
 	writeJSON(w, http.StatusOK, doINeedToVerifyEmailResponse{
 		NeedVerify:              true,
 		VerificationRequestedAt: &sentAt,
@@ -660,11 +845,19 @@ func (s *server) handleMeEmail(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, "internal", "could not generate token")
 		return
 	}
+	code, err := generateVerificationCode()
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, "internal", "could not generate code")
+		return
+	}
+	codeHash := hashVerificationCode(code, s.cfg.ChatEncryptionKey)
 	tag, err := s.pool.Exec(r.Context(), `
 		UPDATE users
 		SET email = $2, email_verified = false, verification_token = $3,
-		    verification_sent_at = now(), updated_at = now()
-		WHERE id = $1`, userID, email, token)
+		    verification_sent_at = now(),
+		    verification_code_hash = $4, verification_code_sent_at = now(),
+		    verification_code_attempts = 0, updated_at = now()
+		WHERE id = $1`, userID, email, token, codeHash)
 	if err != nil {
 		if isUniqueViolation(err) {
 			jsonErr(w, http.StatusConflict, "conflict", "email already in use")
@@ -680,7 +873,7 @@ func (s *server) handleMeEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	sent := false
 	if smtpConfigured(s.cfg.SMTP) {
-		sendVerificationMailAsync(s.cfg.SMTP, s.cfg.VerifyURL, email, token)
+		sendVerificationMailAsync(s.cfg.SMTP, s.cfg.VerifyURL, email, token, code)
 		sent = true
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

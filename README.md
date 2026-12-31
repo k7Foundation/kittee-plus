@@ -86,12 +86,18 @@ curl http://127.0.0.1:8494/config
 - `GET /health` — проверка сервера и БД;
 - `GET /api/v1` — информация о версии API;
 - `GET /config`, `GET /api/v1/config` — публичная конфигурация;
-- `POST /api/v1/register`, `POST /api/v1/login`, `POST /api/v1/verify`, `POST /api/v1/resend-verification`;
+- `POST /api/v1/register`, `POST /api/v1/login`, `GET /api/v1/verify?token=<token>`, `POST /api/v1/resend-verification`;
 - `GET|POST /api/v1/doineedtoreverifyemail` — нужно ли аккаунту подтверждение почты:
   `{"need_verify": true, "verification_requested_at": "..."}` или `{"need_verify": false}`.
   При `need_verify: true` письмо отправляется сразу же; в режиме без почты всегда `false`.
   Email передаётся в query (`?email=`) или JSON-теле (`{"email": "..."}`),
   либо подставляется из Bearer-сессии;
+- `POST /api/v1/verifycode` (`{"email":"user@example.com","code":"123456"}`) —
+  подтверждение по 6-значному коду из письма (код действует 10 минут, максимум 5
+  неверных попыток); на успех возвращает сессию (`token`, `expires_at`, `user`).
+  Ошибки: `invalid_code`, `code_expired`, `too_many_attempts` (429), `account_banned`
+  (403). Письмо содержит также deep link `kitteeplus://verify?token=...&code=...&email=...`;
+  legacy `GET /api/v1/verify?token=...` по-прежнему работает без сессии;
 - `GET /api/v1/feed/public`;
 - `GET /api/v1/public/users/{username}` — публичный профиль по username (без авторизации, только для открытого профиля; закрытый вернёт `403 profile_private`). Почта не отдаётся; в `posts_list` возвращаются публикации пользователя (до 50 последних) с картинками, лайками и комментариями;
 - `GET /api/v1/legal` — список документов (политика конфиденциальности и условия использования) со ссылками;
