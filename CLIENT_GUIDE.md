@@ -757,9 +757,9 @@ endpoint `/mcp`). Для HTTP/удалённых клиентов (Codex HTTP и
 HTTP-режим; для локальных — stdio. В HTTP-режиме `KITTEEPLUS_TOKEN` остаётся
 токеном Kittee API, а `MCP_BEARER_TOKEN` — опциональный отдельный Bearer для самого
 MCP-эндпоинта. MCP-эндпоинт также поддерживает OAuth (DCR и CIMD: `client_id` = URL документа с
-метаданными клиента, authorization code + PKCE, форма логина Kittee; access token —
-MCP-токен Kittee), а `MCP_BEARER_TOKEN` — статический bearer для автоматизации;
-подробности в README.
+метаданными клиента, authorization code + PKCE, форма логина Kittee; включая
+`private_key_jwt` client assertion с `jwks_uri`; access token — MCP-токен Kittee),
+а `MCP_BEARER_TOKEN` — статический bearer для автоматизации; подробности в README.
 
 1. Пользователь открывает раздел «MCP / AI-доступ».
 2. Клиент запрашивает список: `GET /api/v1/mcp/tokens`.

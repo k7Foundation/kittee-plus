@@ -300,10 +300,17 @@ bearer_token_env_var = "KITTEEPLUS_MCP_BEARER"
 
 CIMD: `client_id` — HTTPS URL JSON-документа с метаданными клиента (в документе
 `client_id` должен совпадать с URL, нужны `client_name` и `redirect_uris`;
-допустимы https/loopback/custom-app redirect URI и `token_endpoint_auth_method: none`).
-Сервер загружает документ (без редиректов, с ограничением размера/SSRF, кеш ~5 минут)
-и валидирует его перед показом формы логина. Для локальных тестов http-loopback можно
-разрешить переменной `MCP_CIMD_ALLOW_LOOPBACK_HTTP=1` (в продакшене не нужна).
+допустимы https/loopback/custom-app redirect URI и `token_endpoint_auth_method: none`
+или `private_key_jwt` с `jwks_uri`). Сервер загружает документ (без редиректов, с
+ограничением размера/SSRF, кеш ~5 минут) и валидирует его перед показом формы логина.
+Для локальных тестов http-loopback можно разрешить переменной
+`MCP_CIMD_ALLOW_LOOPBACK_HTTP=1` (в продакшене не нужна).
+
+`private_key_jwt`: клиент подписывает JWT client assertion (`iss`/`sub` = `client_id`,
+`aud` = endpoint токена, короткий `exp`) своим ключом; сервер берёт `jwks_uri` из
+документа, проверяет подпись (RS256/PS256/ES256/ES384/ES512) и claims. Кеш JWKS ~5 минут,
+при неизвестном `kid` — один повторный запрос. Это нужен ChatGPT: его CIMD-документ
+объявляет `private_key_jwt`.
 
 Access token — это MCP-токен Kittee (`kpm_...`), выданный вошедшему пользователю; MCP-эндпоинт
 проверяет его через `/api/v1/me` и использует для API. ChatGPT/Codex находят метаданные и

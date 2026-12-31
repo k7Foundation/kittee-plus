@@ -2,16 +2,23 @@ package main
 
 import (
 	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/subtle"
 	"crypto/tls"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html"
 	"io"
 	"log"
+	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -28,23 +35,35 @@ type oauthClient struct {
 	ID           string
 	RedirectURIs []string
 	CreatedAt    time.Time
+
+	TokenEndpointAuthMethod string
+	JWKSURI                 string
+	SigningAlg              string
 }
 
 type oauthClientMeta struct {
-	ClientID                string   `json:"client_id"`
-	ClientName              string   `json:"client_name"`
-	RedirectURIs            []string `json:"redirect_uris"`
-	GrantTypes              []string `json:"grant_types"`
-	ResponseTypes           []string `json:"response_types"`
-	TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method"`
-	ClientURI               string   `json:"client_uri"`
-	LogoURI                 string   `json:"logo_uri"`
-	TOSURI                  string   `json:"tos_uri"`
-	PolicyURI               string   `json:"policy_uri"`
+	ClientID                          string   `json:"client_id"`
+	ClientName                        string   `json:"client_name"`
+	RedirectURIs                      []string `json:"redirect_uris"`
+	GrantTypes                        []string `json:"grant_types"`
+	ResponseTypes                     []string `json:"response_types"`
+	TokenEndpointAuthMethod           string   `json:"token_endpoint_auth_method"`
+	TokenEndpointAuthMethodsSupported []string `json:"token_endpoint_auth_methods_supported"`
+	TokenEndpointAuthSigningAlg       string   `json:"token_endpoint_auth_signing_alg"`
+	JWKSURI                           string   `json:"jwks_uri"`
+	ClientURI                         string   `json:"client_uri"`
+	LogoURI                           string   `json:"logo_uri"`
+	TOSURI                            string   `json:"tos_uri"`
+	PolicyURI                         string   `json:"policy_uri"`
 }
 
 type cidmEntry struct {
 	client  *oauthClient
+	expires time.Time
+}
+
+type jwkEntry struct {
+	keys    map[string]crypto.PublicKey
 	expires time.Time
 }
 
@@ -77,6 +96,8 @@ type oauthServer struct {
 	validTokens       map[string]time.Time
 	cidmMu            sync.Mutex
 	cidm              map[string]cidmEntry
+	jwksMu            sync.Mutex
+	jwks              map[string]jwkEntry
 	allowLoopbackHTTP bool
 }
 
@@ -92,6 +113,7 @@ func newOAuthServer(apiBase string, httpClient *http.Client, staticBearer, kitte
 		refreshes:         map[string]*oauthRefresh{},
 		validTokens:       map[string]time.Time{},
 		cidm:              map[string]cidmEntry{},
+		jwks:              map[string]jwkEntry{},
 		allowLoopbackHTTP: allowLoopbackHTTP,
 	}
 }
@@ -172,7 +194,7 @@ func (o *oauthServer) handleASMetadata(w http.ResponseWriter, r *http.Request) {
 		"response_types_supported":              []string{"code"},
 		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
 		"code_challenge_methods_supported":      []string{"S256"},
-		"token_endpoint_auth_methods_supported": []string{"none"},
+		"token_endpoint_auth_methods_supported": []string{"none", "private_key_jwt"},
 		"scopes_supported":                      []string{"kittee"},
 		"client_id_metadata_document_supported": true,
 	})
@@ -314,8 +336,28 @@ func parseCIMDMeta(body []byte, clientID string) (*oauthClient, error) {
 	if len(resp) != 1 || resp[0] != "code" {
 		return nil, fmt.Errorf("invalid response_types")
 	}
-	if m.TokenEndpointAuthMethod != "" && m.TokenEndpointAuthMethod != "none" {
+	method := m.TokenEndpointAuthMethod
+	if method == "" {
+		method = "none"
+	}
+	if method != "none" && method != "private_key_jwt" {
 		return nil, fmt.Errorf("invalid token_endpoint_auth_method")
+	}
+	if len(m.TokenEndpointAuthMethodsSupported) > 0 && !containsString(m.TokenEndpointAuthMethodsSupported, method) {
+		return nil, fmt.Errorf("token_endpoint_auth_method not supported")
+	}
+	alg := ""
+	if method == "private_key_jwt" {
+		if m.JWKSURI == "" {
+			return nil, fmt.Errorf("missing jwks_uri")
+		}
+		alg = m.TokenEndpointAuthSigningAlg
+		if alg == "" {
+			alg = "RS256"
+		}
+		if !supportedSigningAlg(alg) {
+			return nil, fmt.Errorf("unsupported signing alg")
+		}
 	}
 	for _, ru := range m.RedirectURIs {
 		if !validCIMDRedirectURI(ru) {
@@ -331,7 +373,31 @@ func parseCIMDMeta(body []byte, clientID string) (*oauthClient, error) {
 			return nil, fmt.Errorf("invalid metadata URL")
 		}
 	}
-	return &oauthClient{ID: clientID, RedirectURIs: m.RedirectURIs, CreatedAt: time.Now()}, nil
+	return &oauthClient{
+		ID:                      clientID,
+		RedirectURIs:            m.RedirectURIs,
+		CreatedAt:               time.Now(),
+		TokenEndpointAuthMethod: method,
+		JWKSURI:                 m.JWKSURI,
+		SigningAlg:              alg,
+	}, nil
+}
+
+func containsString(values []string, want string) bool {
+	for _, v := range values {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+func supportedSigningAlg(alg string) bool {
+	switch alg {
+	case "RS256", "PS256", "ES256", "ES384", "ES512":
+		return true
+	}
+	return false
 }
 
 func validCIMDRedirectURI(ru string) bool {
@@ -394,16 +460,16 @@ func isBlockedIP(ip net.IP) bool {
 	return false
 }
 
-func (o *oauthServer) fetchCIDDocument(ctx context.Context, clientID string) ([]byte, error) {
-	u, err := url.Parse(clientID)
+func (o *oauthServer) fetchRemoteJSON(ctx context.Context, rawURL string, allowLoopback bool) ([]byte, error) {
+	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, err
 	}
 	if u.User != nil || u.Fragment != "" || u.Host == "" || u.Path == "" {
-		return nil, fmt.Errorf("invalid client metadata URL")
+		return nil, fmt.Errorf("invalid metadata URL")
 	}
 	loopback := isLoopbackHost(u.Hostname())
-	if u.Scheme != "https" && !(o.allowLoopbackHTTP && loopback) {
+	if u.Scheme != "https" && !(allowLoopback && loopback) {
 		return nil, fmt.Errorf("unsupported scheme")
 	}
 	if u.Scheme == "http" && !loopback {
@@ -427,7 +493,7 @@ func (o *oauthServer) fetchCIDDocument(ctx context.Context, clientID string) ([]
 				if ip == nil {
 					continue
 				}
-				if o.allowLoopbackHTTP && isLoopbackIP(ip) {
+				if allowLoopback && isLoopbackIP(ip) {
 					return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 				}
 				if !isBlockedIP(ip) {
@@ -445,7 +511,7 @@ func (o *oauthServer) fetchCIDDocument(ctx context.Context, clientID string) ([]
 			return http.ErrUseLastResponse
 		},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, clientID, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -462,9 +528,17 @@ func (o *oauthServer) fetchCIDDocument(ctx context.Context, clientID string) ([]
 		return nil, err
 	}
 	if len(body) > 64<<10 {
-		return nil, fmt.Errorf("metadata too large")
+		return nil, fmt.Errorf("document too large")
 	}
 	return body, nil
+}
+
+func (o *oauthServer) fetchCIDDocument(ctx context.Context, clientID string) ([]byte, error) {
+	return o.fetchRemoteJSON(ctx, clientID, o.allowLoopbackHTTP)
+}
+
+func (o *oauthServer) fetchJWKS(ctx context.Context, uri string) ([]byte, error) {
+	return o.fetchRemoteJSON(ctx, uri, o.allowLoopbackHTTP)
 }
 
 func (o *oauthServer) validateAuthorize(p authorizeRequest) error {
@@ -673,6 +747,16 @@ func (o *oauthServer) handleToken(w http.ResponseWriter, r *http.Request) {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_request", "client_id, code and code_verifier are required")
 			return
 		}
+		client, err := o.resolveClient(clientID)
+		if err != nil {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_client", "invalid or unknown client")
+			return
+		}
+		if err := o.verifyClientAuth(client, r); err != nil {
+			log.Printf("oauth client auth (%s): %v", clientID, err)
+			writeOAuthError(w, http.StatusBadRequest, "invalid_client", "client authentication failed")
+			return
+		}
 		o.mu.Lock()
 		rec := o.codes[code]
 		if rec != nil {
@@ -704,6 +788,16 @@ func (o *oauthServer) handleToken(w http.ResponseWriter, r *http.Request) {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_request", "refresh_token and client_id are required")
 			return
 		}
+		client, err := o.resolveClient(clientID)
+		if err != nil {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_client", "invalid or unknown client")
+			return
+		}
+		if err := o.verifyClientAuth(client, r); err != nil {
+			log.Printf("oauth client auth refresh (%s): %v", clientID, err)
+			writeOAuthError(w, http.StatusBadRequest, "invalid_client", "client authentication failed")
+			return
+		}
 		o.mu.Lock()
 		rec := o.refreshes[refresh]
 		if rec != nil {
@@ -728,6 +822,303 @@ func (o *oauthServer) handleToken(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeOAuthError(w, http.StatusBadRequest, "unsupported_grant_type", "")
 	}
+}
+
+func (o *oauthServer) verifyClientAuth(c *oauthClient, r *http.Request) error {
+	method := c.TokenEndpointAuthMethod
+	if method == "" || method == "none" {
+		return nil
+	}
+	if method != "private_key_jwt" {
+		return fmt.Errorf("unsupported client auth method %q", method)
+	}
+	if c.JWKSURI == "" {
+		return fmt.Errorf("missing jwks_uri")
+	}
+	if r.PostForm.Get("client_assertion_type") != "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" {
+		return fmt.Errorf("missing client assertion")
+	}
+	assertion := r.PostForm.Get("client_assertion")
+	if assertion == "" {
+		return fmt.Errorf("missing client assertion")
+	}
+	return o.verifyClientJWT(c, assertion, o.base(r))
+}
+
+type jwtHeader struct {
+	Alg string `json:"alg"`
+	Kid string `json:"kid"`
+	Typ string `json:"typ"`
+}
+
+type jwtClaims struct {
+	Iss      string          `json:"iss"`
+	Sub      string          `json:"sub"`
+	ClientID string          `json:"client_id"`
+	Aud      json.RawMessage `json:"aud"`
+	Exp      int64           `json:"exp"`
+	Iat      int64           `json:"iat"`
+	Nbf      int64           `json:"nbf"`
+}
+
+type jwkJSON struct {
+	Kty string `json:"kty"`
+	Kid string `json:"kid"`
+	Alg string `json:"alg"`
+	Use string `json:"use"`
+	N   string `json:"n"`
+	E   string `json:"e"`
+	Crv string `json:"crv"`
+	X   string `json:"x"`
+	Y   string `json:"y"`
+}
+
+func (o *oauthServer) jwksFor(ctx context.Context, uri string) (map[string]crypto.PublicKey, error) {
+	o.jwksMu.Lock()
+	if e, ok := o.jwks[uri]; ok && time.Now().Before(e.expires) {
+		keys := e.keys
+		o.jwksMu.Unlock()
+		return keys, nil
+	}
+	o.jwksMu.Unlock()
+
+	body, err := o.fetchJWKS(ctx, uri)
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Keys []json.RawMessage `json:"keys"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, fmt.Errorf("invalid jwks")
+	}
+	keys := make(map[string]crypto.PublicKey, len(doc.Keys))
+	for _, raw := range doc.Keys {
+		var k jwkJSON
+		if err := json.Unmarshal(raw, &k); err != nil {
+			continue
+		}
+		if k.Use != "" && k.Use != "sig" {
+			continue
+		}
+		var pub crypto.PublicKey
+		switch k.Kty {
+		case "RSA":
+			n, ok1 := parseJWKInt(k.N)
+			e, ok2 := parseJWKInt(k.E)
+			if !ok1 || !ok2 || n.Sign() <= 0 || e.Sign() <= 0 || e.BitLen() > 31 {
+				continue
+			}
+			pub = &rsa.PublicKey{N: n, E: int(e.Int64())}
+		case "EC":
+			x, ok1 := parseJWKInt(k.X)
+			y, ok2 := parseJWKInt(k.Y)
+			if !ok1 || !ok2 {
+				continue
+			}
+			var curve elliptic.Curve
+			switch k.Crv {
+			case "P-256":
+				curve = elliptic.P256()
+			case "P-384":
+				curve = elliptic.P384()
+			case "P-521":
+				curve = elliptic.P521()
+			default:
+				continue
+			}
+			pub = &ecdsa.PublicKey{Curve: curve, X: x, Y: y}
+		default:
+			continue
+		}
+		if k.Kid == "" {
+			continue
+		}
+		keys[k.Kid] = pub
+	}
+	if len(keys) == 0 {
+		return nil, fmt.Errorf("no usable jwk keys")
+	}
+	o.jwksMu.Lock()
+	o.jwks[uri] = jwkEntry{keys: keys, expires: time.Now().Add(5 * time.Minute)}
+	o.jwksMu.Unlock()
+	return keys, nil
+}
+
+func parseJWKInt(s string) (*big.Int, bool) {
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return nil, false
+	}
+	return new(big.Int).SetBytes(b), true
+}
+
+func (o *oauthServer) verifyClientJWT(c *oauthClient, assertion, issuer string) error {
+	parts := strings.Split(assertion, ".")
+	if len(parts) != 3 {
+		return fmt.Errorf("malformed client assertion")
+	}
+	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return fmt.Errorf("bad assertion header encoding")
+	}
+	var header jwtHeader
+	if err := json.Unmarshal(headerBytes, &header); err != nil {
+		return fmt.Errorf("bad assertion header json")
+	}
+	alg := header.Alg
+	if alg == "" {
+		alg = c.SigningAlg
+	}
+	if alg == "" {
+		alg = "RS256"
+	}
+	if !supportedSigningAlg(alg) {
+		return fmt.Errorf("unsupported assertion alg")
+	}
+	if header.Kid == "" {
+		return fmt.Errorf("missing assertion kid")
+	}
+	payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return fmt.Errorf("bad assertion payload encoding")
+	}
+	var claims jwtClaims
+	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
+		return fmt.Errorf("bad assertion payload json")
+	}
+	if claims.Iss == "" || (claims.Iss != c.ID && claims.Iss != issuer) {
+		return fmt.Errorf("bad assertion issuer")
+	}
+	subOK := claims.Sub == c.ID || (claims.Sub == "" && claims.ClientID == c.ID)
+	if !subOK {
+		return fmt.Errorf("bad assertion subject")
+	}
+	if !assertionAudienceValid(claims.Aud, issuer) {
+		return fmt.Errorf("bad assertion audience")
+	}
+	now := time.Now()
+	if claims.Exp == 0 || now.After(time.Unix(claims.Exp, 0).Add(60*time.Second)) {
+		return fmt.Errorf("assertion expired")
+	}
+	if claims.Iat != 0 && now.Add(60*time.Second).Before(time.Unix(claims.Iat, 0)) {
+		return fmt.Errorf("assertion not yet valid")
+	}
+	if claims.Nbf != 0 && now.Before(time.Unix(claims.Nbf, 0).Add(-60*time.Second)) {
+		return fmt.Errorf("assertion not yet valid")
+	}
+
+	keys, err := o.jwksFor(context.Background(), c.JWKSURI)
+	if err != nil {
+		return err
+	}
+	pub, ok := keys[header.Kid]
+	if !ok {
+		o.jwksMu.Lock()
+		delete(o.jwks, c.JWKSURI)
+		o.jwksMu.Unlock()
+		keys, err = o.jwksFor(context.Background(), c.JWKSURI)
+		if err != nil {
+			return err
+		}
+		pub, ok = keys[header.Kid]
+		if !ok {
+			return fmt.Errorf("unknown assertion kid")
+		}
+	}
+
+	signingInput := []byte(parts[0] + "." + parts[1])
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return fmt.Errorf("bad assertion signature encoding")
+	}
+	var digest []byte
+	switch alg {
+	case "RS256", "PS256", "ES256":
+		sum := sha256.Sum256(signingInput)
+		digest = sum[:]
+	case "ES384":
+		sum := sha512.Sum384(signingInput)
+		digest = sum[:]
+	case "ES512":
+		sum := sha512.Sum512(signingInput)
+		digest = sum[:]
+	default:
+		return fmt.Errorf("unsupported assertion alg")
+	}
+
+	ok = false
+	switch key := pub.(type) {
+	case *rsa.PublicKey:
+		switch alg {
+		case "RS256":
+			ok = rsa.VerifyPKCS1v15(key, crypto.SHA256, digest, sig) == nil
+		case "PS256":
+			ok = rsa.VerifyPSS(key, crypto.SHA256, digest, sig, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthAuto}) == nil
+		default:
+			return fmt.Errorf("unsupported alg for RSA key")
+		}
+	case *ecdsa.PublicKey:
+		asn1Sig, err := ecDSAToASN1(sig, key)
+		if err != nil {
+			return err
+		}
+		ok = ecdsa.VerifyASN1(key, digest, asn1Sig)
+	default:
+		return fmt.Errorf("unsupported assertion key type")
+	}
+	if !ok {
+		return fmt.Errorf("bad assertion signature")
+	}
+	return nil
+}
+
+func ecDSAToASN1(sig []byte, key *ecdsa.PublicKey) ([]byte, error) {
+	keyBytes := (key.Curve.Params().BitSize + 7) / 8
+	if len(sig) != 2*keyBytes {
+		return nil, fmt.Errorf("bad ecdsa signature length")
+	}
+	r := new(big.Int).SetBytes(sig[:keyBytes])
+	s := new(big.Int).SetBytes(sig[keyBytes:])
+	return asn1.Marshal(struct {
+		R *big.Int
+		S *big.Int
+	}{r, s})
+}
+
+func assertionAudienceValid(raw json.RawMessage, issuer string) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	issuer = strings.TrimRight(issuer, "/")
+	issuerURL, err := url.Parse(issuer)
+	if err != nil {
+		return false
+	}
+	check := func(a string) bool {
+		a = strings.TrimRight(a, "/")
+		if a == issuer || a == issuer+"/token" {
+			return true
+		}
+		p, err := url.Parse(a)
+		if err != nil || p.Scheme == "" || p.Host == "" {
+			return false
+		}
+		return p.Scheme == issuerURL.Scheme && p.Host == issuerURL.Host
+	}
+	var one string
+	if err := json.Unmarshal(raw, &one); err == nil {
+		return check(one)
+	}
+	var many []string
+	if err := json.Unmarshal(raw, &many); err == nil {
+		for _, a := range many {
+			if check(a) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // validKitteeToken checks a bearer token against the Kittee API (/api/v1/me)
